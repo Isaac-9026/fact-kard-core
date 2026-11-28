@@ -51,6 +51,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - media_data:/app/media
+      - importaciones_staging:/app/storage/importaciones
     depends_on:
       db:
         condition: service_healthy
@@ -60,6 +61,27 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
+
+  # Worker de la cola de importaciones Excel y anulaciones de lote (en producción lo corre `tareas`).
+  # Misma imagen y base que el backend; comparte la carpeta de staging de los archivos subidos.
+  worker:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    entrypoint: ["python", "manage.py", "procesar_trabajos_importacion", "--intervalo", "2"]
+    environment:
+      DEBUG: "True"
+      DB_NAME: ${DEV_DB_NAME:-fact_kard}
+      DB_USER: ${DEV_DB_USER:-fact_kard_user}
+      DB_PASSWORD: ${DEV_DB_PASSWORD:?Define DEV_DB_PASSWORD en .env}
+      DB_HOST: db
+      DB_PORT: "5432"
+    volumes:
+      - media_data:/app/media
+      - importaciones_staging:/app/storage/importaciones
+    depends_on:
+      backend:
+        condition: service_healthy
 
   frontend:
     build:
@@ -76,3 +98,4 @@ services:
 volumes:
   postgres_data:
   media_data:
+  importaciones_staging:
