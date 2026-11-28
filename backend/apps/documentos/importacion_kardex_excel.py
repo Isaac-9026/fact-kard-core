@@ -35,10 +35,10 @@ from apps.documentos.services import MONEDAS_SOPORTADAS, normalizar_numero, norm
 from apps.empresas.models import Empresa, Periodo
 from apps.inventario.models import Producto
 
-MAX_FILAS = 5000
-# Medido con 810 comprobantes reales en modo lote: importar 19.6 s, anular 17.7 s, reimportar 30.9 s.
-# 1500 deja margen frente al límite de 120 s del servidor.
-MAX_COMPROBANTES_LOTE = 1500
+MAX_FILAS = 20000
+# Medido en worker en segundo plano (Paso 5): 20,000 filas / 5,807 comprobantes (~215 MB heap tracemalloc);
+# 6000 acota el pico real dentro de mem_limit 384m de `tareas` evitando riesgo OOM en VPS compartido.
+MAX_COMPROBANTES_LOTE = 6000
 MAX_ARCHIVOS = 50
 CERO = Decimal('0')
 # Diferencia máxima para considerar que el costo de una línea del Excel es el ya registrado.
@@ -793,22 +793,42 @@ def _analizar(*, empresa_id, archivos, proveedores=None):
         })
 
     contar = lambda e: sum(1 for c in comprobantes if c['estado'] == e)
+    observados = sum(1 for c in comprobantes if c['observaciones'])
+    sin_proveedor_total = sum(1 for c in comprobantes if c['requiere_proveedor'])
     fechas = [f.fecha for f in filas if f.fecha]
+    periodos_detectados = sorted({f'{f.fecha:%Y-%m}' for f in filas if f.fecha})
+    contadores = {
+        'todos': len(comprobantes),
+        'nuevos': contar('NUEVO'),
+        'a_completar': contar('COMPLETAR'),
+        'ya_existen': contar('YA_EXISTE'),
+        'errores': contar('ERROR'),
+        'conflictos': contar('CONFLICTO'),
+        'sin_proveedor': sin_proveedor_total,
+        'observaciones': observados,
+    }
     resultado = {
         'formato': 'ENTRADAS_SALIDAS',
         'resumen': {
             'archivos': len(archivos),
             'filas': len(filas),
+            'total_filas': len(filas),
             'filas_con_error': sum(1 for f in detalle_filas if f['estado'] == 'ERROR'),
             'filas_con_observacion': sum(1 for f in detalle_filas if f['observaciones']),
             'comprobantes': len(comprobantes),
+            'total_comprobantes': len(comprobantes),
             'nuevos': contar('NUEVO'),
             'completar': contar('COMPLETAR'),
+            'a_completar': contar('COMPLETAR'),
             'lineas_a_agregar': sum(len(c['agregar']) for c in comprobantes),
             'ya_existen': contar('YA_EXISTE'),
             'conflictos': contar('CONFLICTO'),
             'con_error': contar('ERROR'),
-            'requieren_proveedor': sum(1 for c in comprobantes if c['requiere_proveedor']),
+            'errores': contar('ERROR'),
+            'requieren_proveedor': sin_proveedor_total,
+            'sin_proveedor': sin_proveedor_total,
+            'observaciones': observados,
+            'periodos_detectados': periodos_detectados,
             'productos': len({f.codigo for f in filas if f.codigo}),
             'desde': min(fechas).isoformat() if fechas else None,
             'hasta': max(fechas).isoformat() if fechas else None,
@@ -819,6 +839,7 @@ def _analizar(*, empresa_id, archivos, proveedores=None):
                 and contar('ERROR') == 0 and contar('CONFLICTO') == 0
             ),
         },
+        'contadores': contadores,
         'comprobantes': comprobantes,
         'filas': detalle_filas,
     }
