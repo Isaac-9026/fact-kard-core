@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   CONFIG_VISTAS, TABS_COMPROBANTES, claseDeTab, claseInicialNuevo, filtrosApiDocumentos, queryConTab, tabDesdeQuery,
-  tiposComprobanteDeVista, type TabComprobantes, type VistaDocumentos,
+  tiposComprobanteDeVista, ventaImportadaSinPrecio, excluirAnulados, mensajeAnulado, type TabComprobantes, type VistaDocumentos,
 } from '../../utils/vistaDocumentos'
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import {
@@ -179,6 +179,8 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
   const [filtroEstado, setFiltroEstado] = useState<EstadoDocumental | ''>('')
   const [filtroRevision, setFiltroRevision] = useState<EstadoRevision | ''>('')
   const [filtroBusqueda, setFiltroBusqueda] = useState('')
+  // Los anulados se ocultan por defecto; un estado elegido en el filtro prevalece.
+  const [mostrarAnulados, setMostrarAnulados] = useState(false)
   const busqueda = useValorDiferido(filtroBusqueda.trim())
 
   // Bloque 7: los filtros se aplican en el servidor y la lista llega por páginas.
@@ -186,7 +188,8 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
   const empresaId = empresaActiva?.id
   const [totalDocumentos, setTotalDocumentos] = useState(0)
   const [estadoPagina, setEstadoPagina] = useState<EstadoPagina>({ clave: '', page: 1 })
-  const claveFiltros = claveConsulta(empresaId, vista, filtroClase, filtroPeriodo, filtroEstado, filtroRevision, busqueda)
+  // Incluye la casilla de anulados: al marcarla o desmarcarla se vuelve a la página 1.
+  const claveFiltros = claveConsulta(empresaId, vista, filtroClase, filtroPeriodo, filtroEstado, filtroRevision, busqueda, mostrarAnulados ? 1 : 0)
   const page = paginaVigente(estadoPagina, claveFiltros)
   // Comprobantes que pueden ser origen de una nota (lista completa, solo al registrar una nota).
   const [documentosOrigen, setDocumentosOrigen] = useState<Documento[]>([])
@@ -271,6 +274,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
           estado: filtroEstado || undefined,
           estado_revision: filtroRevision || undefined,
           search: busqueda || undefined,
+          excluir_anulados: excluirAnulados(filtroEstado || undefined, mostrarAnulados),
         }),
         paramsPaginacion(page),
       )
@@ -282,7 +286,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
     } finally {
       setCargando(false)
     }
-  }, [empresaId, vista, filtroClase, filtroPeriodo, filtroEstado, filtroRevision, busqueda, page])
+  }, [empresaId, vista, filtroClase, filtroPeriodo, filtroEstado, filtroRevision, busqueda, mostrarAnulados, page])
 
   useEffect(() => {
     diferirCarga(cargarDocumentos)
@@ -757,7 +761,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
     setErrorModal(null)
     try {
       await anularDocumento(modalAnulacionDoc.id, anulacionMotivo.trim())
-      setExitoGlobal(`Documento ${numeroComprobante(modalAnulacionDoc)} anulado con extorno.`)
+      setExitoGlobal(mensajeAnulado(numeroComprobante(modalAnulacionDoc), filtroEstado === 'ANULADO' || (!filtroEstado && mostrarAnulados)))
       setModalAnulacionDoc(null)
       setAnulacionMotivo('')
       await cargarDocumentos()
@@ -1018,6 +1022,15 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
               />
             </div>
           </div>
+          <label className="mt-3 flex w-fit items-center gap-2 text-xs text-slate-700" data-testid="mostrar-anulados">
+            <input
+              type="checkbox"
+              checked={mostrarAnulados || filtroEstado === 'ANULADO'}
+              disabled={Boolean(filtroEstado)}
+              onChange={(e) => setMostrarAnulados(e.target.checked)}
+            />
+            Mostrar anulados
+          </label>
         </CardContent>
       </Card>
 
@@ -1739,6 +1752,13 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                 </strong>
               </div>
             </div>
+
+            {ventaImportadaSinPrecio(modalDetalleDocumento) && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="aviso-venta-sin-precio">
+                <strong>Importado desde Excel sin precio de venta.</strong> El archivo del estudio solo traía cantidades y costos:
+                el Kardex está valorizado al costo, pero el importe de venta queda en 0.00.
+              </div>
+            )}
 
             <div className="space-y-2">
               <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Líneas de Detalle</h4>

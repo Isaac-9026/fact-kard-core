@@ -89,6 +89,9 @@ class DocumentoListCreateView(generics.ListCreateAPIView):
         estado = self.request.query_params.get('estado')
         if estado:
             qs = qs.filter(estado=estado.upper())
+        elif (self.request.query_params.get('excluir_anulados') or '').strip().lower() in ('1', 'true'):
+            # Listado por defecto sin anulados. Un estado pedido explícitamente (p. ej. ANULADO) prevalece.
+            qs = qs.exclude(estado='ANULADO')
 
         estado_revision = self.request.query_params.get('estado_revision')
         if estado_revision:
@@ -133,6 +136,7 @@ class DocumentoListCreateView(generics.ListCreateAPIView):
             OpenApiParameter(name='clase', description='COMPRA o VENTA', required=False, type=str),
             OpenApiParameter(name='periodo', description='ID del período', required=False, type=int),
             OpenApiParameter(name='estado', description='BORRADOR, CONFIRMADO, ANULADO', required=False, type=str),
+            OpenApiParameter(name='excluir_anulados', description='1 = sin ANULADO (se ignora si se envía estado)', required=False, type=str),
             OpenApiParameter(name='estado_revision', description='PENDIENTE, EN_REVISION, REVISADO, OBSERVADO', required=False, type=str),
             OpenApiParameter(name='search', description='Búsqueda por comprobante, RUC o tercero', required=False, type=str),
         ],

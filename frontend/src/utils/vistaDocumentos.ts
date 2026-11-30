@@ -16,6 +16,7 @@ export interface FiltrosUsuarioDocumentos {
   estado?: string;
   estado_revision?: string;
   search?: string;
+  excluir_anulados?: '1';
 }
 
 export interface FiltrosApiDocumentos extends FiltrosUsuarioDocumentos {
@@ -87,3 +88,30 @@ export const queryConTab = (actual: string | URLSearchParams, tab: TabComprobant
  * última usada si se está en Todos. En el modal la clase se puede cambiar igual.
  */
 export const claseInicialNuevo = (tab: TabComprobantes, actual: ClaseVista): ClaseVista => claseDeTab(tab) ?? actual;
+
+const esCeroTexto = (valor: string | number | null | undefined): boolean =>
+  valor === null || valor === undefined || valor === '' || /^-?0*(\.0*)?$/.test(String(valor).trim());
+
+/**
+ * Venta migrada desde el Excel del estudio (Kardex por producto) sin precio de venta: el archivo solo
+ * traía cantidades y costos. El Kardex está valorizado al costo; el importe de venta queda en 0.00.
+ */
+export const ventaImportadaSinPrecio = (doc: {
+  origen_captura?: string;
+  clase?: string;
+  detalles?: { precio_unitario?: string | number | null; es_bonificacion?: boolean }[];
+}): boolean =>
+  doc.origen_captura === 'IMPORTACION' && doc.clase === 'VENTA'
+  && (doc.detalles ?? []).some((d) => !d.es_bonificacion && esCeroTexto(d.precio_unitario));
+
+/**
+ * Los anulados se ocultan por defecto. Se muestran si el usuario marca «Mostrar anulados» o si
+ * elige un estado en el filtro (un estado explícito, p. ej. ANULADO, siempre prevalece).
+ */
+export const excluirAnulados = (estado: string | undefined, mostrarAnulados: boolean): '1' | undefined =>
+  !mostrarAnulados && !estado ? '1' : undefined;
+
+/** Mensaje tras anular: avisa que el comprobante deja de verse si los anulados están ocultos. */
+export const mensajeAnulado = (numero: string, anuladosVisibles: boolean): string =>
+  `Documento ${numero} anulado con extorno.`
+  + (anuladosVisibles ? '' : ' Ya no aparece en la lista: active la casilla «Mostrar anulados» para verlo.');

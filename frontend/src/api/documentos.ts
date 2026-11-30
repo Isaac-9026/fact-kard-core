@@ -181,6 +181,8 @@ export interface DocumentoFiltros {
   search?: string;
   /** true = solo notas de crédito/débito; false = sin notas. */
   es_nota?: boolean;
+  /** '1' = sin anulados (el backend lo ignora si se envía `estado`). */
+  excluir_anulados?: '1';
 }
 
 export const obtenerDocumentos = async (filtros?: DocumentoFiltros): Promise<Documento[]> => {

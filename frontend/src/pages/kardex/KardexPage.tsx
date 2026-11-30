@@ -70,7 +70,8 @@ export const KardexPage: React.FC = () => {
   const [tipoOperacionId, setTipoOperacionId] = useState<string>('');
   const [fechaDesde, setFechaDesde] = useState<string>('');
   const [fechaHasta, setFechaHasta] = useState<string>('');
-  const [ocultarRevertidos, setOcultarRevertidos] = useState(false);
+  // Por defecto se ocultan los movimientos anulados y sus extornos (pares que se compensan).
+  const [ocultarRevertidos, setOcultarRevertidos] = useState(true);
 
   // Estado de resultados
   const [movimientos, setMovimientos] = useState<KardexFila[]>([]);
@@ -133,8 +134,8 @@ export const KardexPage: React.FC = () => {
           // Bloque 4: última selección válida de esta pestaña; si no, el último abierto.
           const inicial = periodoInicialKardex(persData, leerPeriodoGuardado(empresaActiva?.id));
           setPeriodoId(inicial);
-          setOcultarRevertidos(false);
-          void cargarKardex({ periodo_id: inicial ? Number(inicial) : undefined });
+          setOcultarRevertidos(true);
+          void cargarKardex({ periodo_id: inicial ? Number(inicial) : undefined, ocultar_revertidos: '1' });
         }
       } catch (err) {
         console.error('Error al cargar catálogos de Kardex', err);
@@ -179,8 +180,8 @@ export const KardexPage: React.FC = () => {
     setTipoOperacionId('');
     setFechaDesde('');
     setFechaHasta('');
-    setOcultarRevertidos(false);
-    void cargarKardex({});
+    setOcultarRevertidos(true);
+    void cargarKardex({ ocultar_revertidos: '1' });
   };
 
   const productoSeleccionado = useMemo(() => {

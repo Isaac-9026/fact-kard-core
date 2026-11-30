@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CONFIG_VISTAS, TABS_COMPROBANTES, claseDeTab, claseInicialNuevo, filtrosApiDocumentos, queryConTab, tabDesdeQuery,
-  tiposComprobanteDeVista,
+  tiposComprobanteDeVista, ventaImportadaSinPrecio, excluirAnulados, mensajeAnulado,
 } from './vistaDocumentos.ts';
 
 const usuario = { periodo: 3, estado: 'CONFIRMADO', search: 'F001' };
@@ -64,4 +64,22 @@ test('paginación con pestañas: cambiar Todos → Compras → Ventas vuelve a l
   const enCompras = irAPagina(clave('COMPRA'), 2);
   assert.equal(paginaVigente(enCompras, clave('VENTA')), 1);
   assert.equal(paginaVigente(enCompras, clave('COMPRA')), 2);
+});
+
+test('aviso solo para ventas importadas por Excel sin precio de venta', () => {
+  const linea = (precio: string, extra = {}) => ({ precio_unitario: precio, es_bonificacion: false, ...extra });
+  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'VENTA', detalles: [linea('0.00000000')] }), true);
+  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'VENTA', detalles: [linea('15.00')] }), false);
+  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'COMPRA', detalles: [linea('0')] }), false);
+  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'MANUAL', clase: 'VENTA', detalles: [linea('0')] }), false);
+  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'VENTA', detalles: [linea('0', { es_bonificacion: true })] }), false);
+});
+
+test('anulados ocultos por defecto; un estado elegido o «Mostrar anulados» los muestra', () => {
+  assert.equal(excluirAnulados(undefined, false), '1');
+  assert.equal(excluirAnulados(undefined, true), undefined);
+  assert.equal(excluirAnulados('ANULADO', false), undefined);
+  assert.equal(excluirAnulados('CONFIRMADO', false), undefined);
+  assert.match(mensajeAnulado('BS01-1', false), /Ya no aparece en la lista: active la casilla «Mostrar anulados»/);
+  assert.equal(mensajeAnulado('BS01-1', true), 'Documento BS01-1 anulado con extorno.');
 });
