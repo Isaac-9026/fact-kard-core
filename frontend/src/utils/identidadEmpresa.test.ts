@@ -5,10 +5,12 @@ import test from 'node:test'
 import {
   calcularContrastRatio,
   esHexValido,
+  generarThemingDashboard,
   generarThemingSidebar,
   hexToRgb,
   obtenerFiltroLogo,
   obtenerInicialesEmpresa,
+  PALETAS_EJECUTIVAS,
   resolverUrlMedia,
   TEXTO_CLARO_SIDEBAR,
 } from './identidadEmpresa.ts'
@@ -74,6 +76,44 @@ test('generarThemingSidebar garantiza ratio WCAG >= 7.0:1 para el fondo con colo
       `Superficie para color ${color} (${theming['--tenant-sidebar-surface']}) ratio=${ratioSuperficie.toFixed(2)} debe ser >= 4.5`
     )
     assert.ok(theming['--tenant-sidebar-mesh-bg'].includes('radial-gradient'))
+  }
+})
+
+test('generarThemingDashboard devuelve null para colores ausentes o inválidos', () => {
+  assert.equal(generarThemingDashboard(null), null)
+  assert.equal(generarThemingDashboard(undefined), null)
+  assert.equal(generarThemingDashboard('invalido'), null)
+})
+
+test('generarThemingDashboard armoniza con el sidebar y cumple contraste WCAG >= 4.5:1 en botones y textos', () => {
+  const rgbBlanco = { r: 255, g: 255, b: 255 }
+  const coloresPrueba = [
+    ...PALETAS_EJECUTIVAS.map((p) => p.hex),
+    '#FFFF00',
+    '#FFFFFF',
+    '#000000',
+    '#06B6D4',
+  ]
+
+  for (const color of coloresPrueba) {
+    const sidebar = generarThemingSidebar(color)
+    const dashboard = generarThemingDashboard(color)
+    assert.ok(sidebar && dashboard, `Theming debe generarse para ${color}`)
+
+    // El gradiente del banner inicia con exactamente el mismo tono base del sidebar
+    assert.ok(dashboard['--tenant-banner-bg'].startsWith('linear-gradient('))
+    assert.ok(
+      dashboard['--tenant-banner-bg'].includes(sidebar['--tenant-sidebar-bg']),
+      `El banner debe incluir la base del sidebar (${sidebar['--tenant-sidebar-bg']}) para ${color}`
+    )
+
+    for (const token of ['--tenant-dash-accent', '--tenant-dash-accent-hover', '--tenant-dash-accent-text'] as const) {
+      const ratio = calcularContrastRatio(rgbBlanco, hexToRgb(dashboard[token]))
+      assert.ok(
+        ratio >= 4.5,
+        `${token} para ${color} (${dashboard[token]}) ratio=${ratio.toFixed(2)} debe ser >= 4.5`
+      )
+    }
   }
 })
 

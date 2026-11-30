@@ -13,6 +13,18 @@ export interface TokensTemaSidebar {
   '--tenant-sidebar-mesh-bg': string
 }
 
+export interface TokensTemaDashboard {
+  '--tenant-banner-bg': string
+  '--tenant-banner-border': string
+  '--tenant-banner-orb-primary': string
+  '--tenant-banner-orb-secondary': string
+  '--tenant-dash-accent': string
+  '--tenant-dash-accent-hover': string
+  '--tenant-dash-accent-text': string
+  '--tenant-dash-accent-soft': string
+  '--tenant-dash-accent-ring': string
+}
+
 export const TEXTO_CLARO_SIDEBAR = '#F8FAFC' // Slate 50
 
 // Paletas ejecutivas predefinidas para 1-click theming
@@ -192,6 +204,44 @@ export function calcularContrastRatio(
   return (masClaro + 0.05) / (masOscuro + 0.05)
 }
 
+function ajustarLuminosidadHastaContraste(
+  h: number,
+  s: number,
+  lInicial: number,
+  lMinimo: number,
+  rgbReferencia: { r: number; g: number; b: number },
+  ratioMinimo: number
+): { l: number; rgb: { r: number; g: number; b: number } } {
+  let l = lInicial
+  while (l > lMinimo) {
+    const rgbTest = hslToRgb(h, s, l)
+    if (calcularContrastRatio(rgbReferencia, rgbTest) >= ratioMinimo) {
+      return { l, rgb: rgbTest }
+    }
+    l -= 0.005
+  }
+  return { l, rgb: hslToRgb(h, s, l) }
+}
+
+function calcularBaseTemaOscuro(colorTema: string) {
+  const rgbOriginal = hexToRgb(colorTema)
+  const hsl = rgbToHsl(rgbOriginal.r, rgbOriginal.g, rgbOriginal.b)
+  const rgbTextoClaro = hexToRgb(TEXTO_CLARO_SIDEBAR)
+
+  // Fondo oscuro con el matiz de la marca (contraste >= 7.0:1 vs texto claro)
+  const sFondo = Math.min(hsl.s, 0.48)
+  const { l: lFondo, rgb: rgbFondo } = ajustarLuminosidadHastaContraste(
+    hsl.h,
+    sFondo,
+    Math.min(hsl.l, 0.18),
+    0.02,
+    rgbTextoClaro,
+    7.0
+  )
+
+  return { hsl, rgbTextoClaro, sFondo, lFondo, rgbFondo }
+}
+
 /**
  * Genera el theming dinámico para el Sidebar garantizando WCAG 2.1 AAA/AA.
  */
@@ -200,40 +250,23 @@ export function generarThemingSidebar(colorTema?: string | null): TokensTemaSide
     return null
   }
 
-  const rgbOriginal = hexToRgb(colorTema)
-  const hsl = rgbToHsl(rgbOriginal.r, rgbOriginal.g, rgbOriginal.b)
-  const rgbTextoClaro = hexToRgb(TEXTO_CLARO_SIDEBAR)
+  const { hsl, rgbTextoClaro, sFondo, lFondo, rgbFondo } = calcularBaseTemaOscuro(colorTema)
 
-  // 1. Fondo del Sidebar: buscamos un tono oscuro con el matiz de la marca
-  // que cumpla contraste >= 7.0:1 contra el texto claro (#F8FAFC).
-  const sFondo = Math.min(hsl.s, 0.48)
-  let lFondo = Math.min(hsl.l, 0.18)
-
-  while (lFondo > 0.02) {
-    const rgbTest = hslToRgb(hsl.h, sFondo, lFondo)
-    const ratio = calcularContrastRatio(rgbTextoClaro, rgbTest)
-    if (ratio >= 7.0) break
-    lFondo -= 0.005
-  }
-  const rgbFondo = hslToRgb(hsl.h, sFondo, lFondo)
-
-  // 2. Superficie Activa (ítem seleccionado): ligeramente más clara que el fondo,
-  // garantizando contraste >= 4.5:1 contra el texto claro.
+  // Superficie Activa (ítem seleccionado): ligeramente más clara que el fondo (>= 4.5:1)
   const sSuperficie = Math.min(hsl.s, 0.45)
-  let lSuperficie = Math.min(lFondo + 0.07, 0.28)
+  const { rgb: rgbSuperficie } = ajustarLuminosidadHastaContraste(
+    hsl.h,
+    sSuperficie,
+    Math.min(lFondo + 0.07, 0.28),
+    lFondo,
+    rgbTextoClaro,
+    4.5
+  )
 
-  while (lSuperficie > lFondo) {
-    const rgbTest = hslToRgb(hsl.h, sSuperficie, lSuperficie)
-    const ratio = calcularContrastRatio(rgbTextoClaro, rgbTest)
-    if (ratio >= 4.5) break
-    lSuperficie -= 0.005
-  }
-  const rgbSuperficie = hslToRgb(hsl.h, sSuperficie, lSuperficie)
-
-  // 3. Borde sutil
+  // Borde sutil
   const rgbBorde = hslToRgb(hsl.h, sFondo, Math.min(lFondo + 0.05, 0.22))
 
-  // 4. Acento de marca (indicador lateral / badge / toggle)
+  // Acento de marca (indicador lateral / badge / toggle)
   const sAcento = Math.max(hsl.s, 0.70)
   const lAcento = Math.min(Math.max(hsl.l, 0.45), 0.65)
   const rgbAcento = hslToRgb(hsl.h, sAcento, lAcento)
@@ -243,17 +276,12 @@ export function generarThemingSidebar(colorTema?: string | null): TokensTemaSide
   const hexBorde = rgbToHex(rgbBorde.r, rgbBorde.g, rgbBorde.b)
   const hexAcento = rgbToHex(rgbAcento.r, rgbAcento.g, rgbAcento.b)
 
-  // 5. Gradient Mesh visible y dimensional con esferas de luz orgánicas (inspirado en tarjetas modernas)
+  // Gradient Mesh visible y dimensional con esferas de luz orgánicas
   const meshBg = [
-    // Esfera superior derecha (aura circular definida y suave como en la referencia)
     `radial-gradient(circle 260px at 95% 10%, rgba(${rgbAcento.r}, ${rgbAcento.g}, ${rgbAcento.b}, 0.42) 0%, rgba(${rgbAcento.r}, ${rgbAcento.g}, ${rgbAcento.b}, 0.15) 60%, transparent 100%)`,
-    // Esfera inferior derecha (segunda burbuja de luz envolvente)
     `radial-gradient(circle 280px at 100% 90%, rgba(${rgbAcento.r}, ${rgbAcento.g}, ${rgbAcento.b}, 0.34) 0%, rgba(${rgbAcento.r}, ${rgbAcento.g}, ${rgbAcento.b}, 0.10) 65%, transparent 100%)`,
-    // Reflejo blanco etéreo sobre el cuadrante superior (aporta volumen de iluminación)
     `radial-gradient(circle 160px at 85% 14%, rgba(255, 255, 255, 0.08) 0%, transparent 60%)`,
-    // Foco de iluminación ambiental suave en el cuadrante superior izquierdo
     `radial-gradient(circle 240px at 0% 15%, rgba(${rgbAcento.r}, ${rgbAcento.g}, ${rgbAcento.b}, 0.25) 0%, transparent 70%)`,
-    // Lavado vertical suave que integra los focos de luz
     `linear-gradient(180deg, rgba(${rgbAcento.r}, ${rgbAcento.g}, ${rgbAcento.b}, 0.12) 0%, transparent 35%)`,
     hexFondo,
   ].join(', ')
@@ -266,6 +294,87 @@ export function generarThemingSidebar(colorTema?: string | null): TokensTemaSide
     '--tenant-sidebar-text': TEXTO_CLARO_SIDEBAR,
     '--tenant-sidebar-text-muted': '#CBD5E1',
     '--tenant-sidebar-mesh-bg': meshBg,
+  }
+}
+
+/**
+ * Genera el theming dinámico del Banner de Bienvenida y acentos del Dashboard
+ * en armonía con el Sidebar de la empresa, garantizando contraste WCAG 2.1 AA/AAA.
+ */
+export function generarThemingDashboard(colorTema?: string | null): TokensTemaDashboard | null {
+  if (!colorTema || !esHexValido(colorTema)) {
+    return null
+  }
+
+  const { hsl, rgbTextoClaro, sFondo, lFondo, rgbFondo } = calcularBaseTemaOscuro(colorTema)
+
+  // Gradiente diagonal desde el tono base del sidebar hacia un tono medio-rico accesible (>= 5.0:1)
+  const { rgb: rgbMedio } = ajustarLuminosidadHastaContraste(
+    hsl.h,
+    Math.min(hsl.s, 0.52),
+    Math.min(lFondo + 0.04, 0.23),
+    lFondo,
+    rgbTextoClaro,
+    5.5
+  )
+  const { rgb: rgbFin } = ajustarLuminosidadHastaContraste(
+    hsl.h,
+    Math.min(hsl.s, 0.56),
+    Math.min(lFondo + 0.085, 0.28),
+    lFondo,
+    rgbTextoClaro,
+    5.0
+  )
+  const rgbBorde = hslToRgb(hsl.h, sFondo, Math.min(lFondo + 0.06, 0.24))
+
+  // Si el color origen es acromático (negro/blanco/gris puro), evitar tinte rojo por h=0
+  const esAcromatico = hsl.s < 0.08
+  const hAcento = esAcromatico ? 215 : hsl.h
+  const sAcento = esAcromatico ? 0.18 : Math.max(hsl.s, 0.68)
+
+  const rgbOrbe = hslToRgb(hAcento, sAcento, Math.min(Math.max(hsl.l, 0.45), 0.62))
+  const rgbBlanco = { r: 255, g: 255, b: 255 }
+
+  // Botón principal y acentos: contraste >= 4.5:1 contra blanco (#FFFFFF)
+  const { l: lAccent, rgb: rgbAccent } = ajustarLuminosidadHastaContraste(
+    hAcento,
+    sAcento,
+    Math.min(Math.max(hsl.l, 0.44), 0.52),
+    0.14,
+    rgbBlanco,
+    4.5
+  )
+  const { rgb: rgbAccentHover } = ajustarLuminosidadHastaContraste(
+    hAcento,
+    sAcento,
+    Math.max(lAccent - 0.055, 0.12),
+    0.10,
+    rgbBlanco,
+    4.5
+  )
+  const { rgb: rgbAccentText } = ajustarLuminosidadHastaContraste(
+    hAcento,
+    sAcento,
+    Math.min(lAccent, 0.40),
+    0.12,
+    rgbBlanco,
+    4.5
+  )
+
+  const hexInicio = rgbToHex(rgbFondo.r, rgbFondo.g, rgbFondo.b)
+  const hexMedio = rgbToHex(rgbMedio.r, rgbMedio.g, rgbMedio.b)
+  const hexFin = rgbToHex(rgbFin.r, rgbFin.g, rgbFin.b)
+
+  return {
+    '--tenant-banner-bg': `linear-gradient(135deg, ${hexInicio} 0%, ${hexMedio} 52%, ${hexFin} 100%)`,
+    '--tenant-banner-border': rgbToHex(rgbBorde.r, rgbBorde.g, rgbBorde.b),
+    '--tenant-banner-orb-primary': `rgba(${rgbOrbe.r}, ${rgbOrbe.g}, ${rgbOrbe.b}, 0.28)`,
+    '--tenant-banner-orb-secondary': `rgba(${rgbOrbe.r}, ${rgbOrbe.g}, ${rgbOrbe.b}, 0.15)`,
+    '--tenant-dash-accent': rgbToHex(rgbAccent.r, rgbAccent.g, rgbAccent.b),
+    '--tenant-dash-accent-hover': rgbToHex(rgbAccentHover.r, rgbAccentHover.g, rgbAccentHover.b),
+    '--tenant-dash-accent-text': rgbToHex(rgbAccentText.r, rgbAccentText.g, rgbAccentText.b),
+    '--tenant-dash-accent-soft': `rgba(${rgbOrbe.r}, ${rgbOrbe.g}, ${rgbOrbe.b}, 0.09)`,
+    '--tenant-dash-accent-ring': `rgba(${rgbOrbe.r}, ${rgbOrbe.g}, ${rgbOrbe.b}, 0.24)`,
   }
 }
 
