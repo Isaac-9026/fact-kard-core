@@ -270,4 +270,4 @@ export const TransicionCambioEmpresa: React.FC<TransicionCambioEmpresaProps> = (
       </div>
     </aside>
   )
-}
+}
