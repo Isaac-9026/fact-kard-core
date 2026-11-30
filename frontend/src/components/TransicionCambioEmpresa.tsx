@@ -29,48 +29,57 @@ const DURACION_SALIDA_MS = 200
 const EASE_ENTRADA = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const EASE_SALIDA = 'cubic-bezier(0.4, 0, 1, 1)'
 
+const prefiereMenosMovimiento = (): boolean =>
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** Fase con la que arranca la transición de una empresa nueva. */
+const faseInicial = (): 'entrando' | 'oculto' => (prefiereMenosMovimiento() ? 'oculto' : 'entrando')
+
 export const TransicionCambioEmpresa: React.FC<TransicionCambioEmpresaProps> = ({
   empresa,
   onCubierto,
   onTerminar,
   duracionMs = 750,
 }) => {
-  const [fase, setFase] = useState<'entrando' | 'visible' | 'saliendo' | 'oculto'>('oculto')
-  const [logoFallido, setLogoFallido] = useState(false)
-
-  const onCubiertoRef = useRef(onCubierto)
-  const onTerminarRef = useRef(onTerminar)
-  onCubiertoRef.current = onCubierto
-  onTerminarRef.current = onTerminar
+  type Fase = 'entrando' | 'visible' | 'saliendo' | 'oculto'
 
   const empresaClave = empresa
     ? `${empresa.id ?? ''}-${empresa.ruc ?? ''}-${empresa.razon_social}`
     : null
 
+  // La fase se guarda junto con la empresa a la que pertenece: cuando llega otra empresa, la fase
+  // inicial se deriva en el render ('entrando', u 'oculto' si el usuario pidió menos animación) en
+  // vez de reiniciarla con un setState dentro del efecto.
+  const [estado, setEstado] = useState<{ clave: string | null; fase: Fase }>({ clave: null, fase: 'oculto' })
+  const [logoFallidoDe, setLogoFallidoDe] = useState<string | null>(null)
+  const fase: Fase = estado.clave === empresaClave ? estado.fase : faseInicial()
+  const logoFallido = empresaClave !== null && logoFallidoDe === empresaClave
+
+  // Callbacks más recientes, actualizados después del render (no durante).
+  const onCubiertoRef = useRef(onCubierto)
+  const onTerminarRef = useRef(onTerminar)
   useEffect(() => {
-    if (!empresaClave) {
-      setFase('oculto')
-      setLogoFallido(false)
-      return
-    }
+    onCubiertoRef.current = onCubierto
+    onTerminarRef.current = onTerminar
+  })
 
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  useEffect(() => {
+    if (!empresaClave) return
 
-    if (reduceMotion) {
+    if (prefiereMenosMovimiento()) {
       onCubiertoRef.current()
       onTerminarRef.current()
       return
     }
 
-    setLogoFallido(false)
-    setFase('entrando')
+    const fijar = (f: Fase) => setEstado({ clave: empresaClave, fase: f })
 
     let frame2 = 0
     const frame1 = requestAnimationFrame(() => {
       frame2 = requestAnimationFrame(() => {
-        setFase('visible')
+        fijar('visible')
       })
     })
 
@@ -80,11 +89,11 @@ export const TransicionCambioEmpresa: React.FC<TransicionCambioEmpresaProps> = (
 
     const tiempoSalida = Math.max(duracionMs - DURACION_SALIDA_MS, DURACION_ENTRADA_MS + 100)
     const timerSalida = setTimeout(() => {
-      setFase('saliendo')
+      fijar('saliendo')
     }, tiempoSalida)
 
     const timerFin = setTimeout(() => {
-      setFase('oculto')
+      fijar('oculto')
       onTerminarRef.current()
     }, duracionMs)
 
@@ -169,7 +178,7 @@ export const TransicionCambioEmpresa: React.FC<TransicionCambioEmpresaProps> = (
                 <img
                   src={logoUrl}
                   alt={empresa.razon_social}
-                  onError={() => setLogoFallido(true)}
+                  onError={() => setLogoFallidoDe(empresaClave)}
                   className="max-h-full max-w-full object-contain"
                   style={{ filter: obtenerFiltroLogo(false) }}
                 />
@@ -261,4 +270,4 @@ export const TransicionCambioEmpresa: React.FC<TransicionCambioEmpresaProps> = (
       </div>
     </aside>
   )
-}
+}
