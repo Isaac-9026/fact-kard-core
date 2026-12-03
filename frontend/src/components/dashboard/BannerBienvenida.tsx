@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ArrowRight, CalendarRange, Lock, Receipt, RefreshCw, ShoppingCart } from 'lucide-react';
+import { generarThemingDashboard } from '../../utils/identidadEmpresa';
 
 interface Props {
   usuario: string | null;
-  empresa: { razon_social: string; ruc: string; rol: string } | null;
+  empresa: { razon_social: string; ruc: string; rol: string; color_tema?: string | null } | null;
   periodo: string | null;
   estadoPeriodo: string | null;
   ultimoCierre: string | null;
@@ -77,90 +78,119 @@ const Ilustracion: React.FC = () => (
 
 export const BannerBienvenida: React.FC<Props> = ({
   usuario, empresa, periodo, estadoPeriodo, ultimoCierre, cargando, onNuevaCompra, onNuevaVenta, onVerOperaciones, onActualizar,
-}) => (
-  <section
-    className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b1b3a] via-[#11285a] to-[#1e3a8a] px-6 py-5 text-white shadow-md"
-    data-testid="dashboard-bienvenida"
-  >
-    <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-blue-500/20 blur-3xl" />
-    <div className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-indigo-400/10 blur-3xl" />
-    <div className="relative flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-      <div className="min-w-0 space-y-3">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
-          {empresa?.rol && (
-            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">{nombreRol(empresa.rol)}</span>
-          )}
-          {periodo && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">
-              <CalendarRange className="h-3 w-3" /> Período {periodo}
-              {estadoPeriodo && (
-                <span className="inline-flex items-center gap-1 font-semibold">
-                  · <span className={`h-1.5 w-1.5 rounded-full ${estadoPeriodo === 'ABIERTO' ? 'bg-emerald-400' : 'bg-white/60'}`} />
-                  {estadoPeriodo.charAt(0) + estadoPeriodo.slice(1).toLowerCase()}
-                </span>
-              )}
-            </span>
-          )}
-          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">CPP · PEN · IGV 18 %</span>
-          {ultimoCierre && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">
-              <Lock className="h-3 w-3" /> Último cierre: {ultimoCierre}
-            </span>
-          )}
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            Bienvenido nuevamente{usuario ? `, ${usuario}` : ''}
-          </h1>
-          {empresa ? (
-            <p className="mt-1 text-sm text-white/90">
-              <span className="font-semibold text-white">{empresa.razon_social}</span>
-              <span className="text-white/70"> · RUC {empresa.ruc}</span>
+}) => {
+  const tema = useMemo(() => generarThemingDashboard(empresa?.color_tema), [empresa?.color_tema]);
+
+  return (
+    <section
+      className={`relative overflow-hidden rounded-2xl border px-6 py-5 text-white shadow-md ${
+        tema ? '' : 'border-transparent bg-gradient-to-br from-[#0b1b3a] via-[#11285a] to-[#1e3a8a]'
+      }`}
+      style={
+        tema
+          ? ({
+              ...tema,
+              backgroundImage: tema['--tenant-banner-bg'],
+              borderColor: tema['--tenant-banner-border'],
+            } as React.CSSProperties)
+          : undefined
+      }
+      data-testid="dashboard-bienvenida"
+    >
+      <div
+        className={`pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full blur-3xl ${
+          tema ? '' : 'bg-blue-500/20'
+        }`}
+        style={tema ? { backgroundColor: tema['--tenant-banner-orb-primary'] } : undefined}
+      />
+      <div
+        className={`pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full blur-3xl ${
+          tema ? '' : 'bg-indigo-400/10'
+        }`}
+        style={tema ? { backgroundColor: tema['--tenant-banner-orb-secondary'] } : undefined}
+      />
+      <div className="relative flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0 space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
+            {empresa?.rol && (
+              <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">{nombreRol(empresa.rol)}</span>
+            )}
+            {periodo && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">
+                <CalendarRange className="h-3 w-3" /> Período {periodo}
+                {estadoPeriodo && (
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    · <span className={`h-1.5 w-1.5 rounded-full ${estadoPeriodo === 'ABIERTO' ? 'bg-emerald-400' : 'bg-white/60'}`} />
+                    {estadoPeriodo.charAt(0) + estadoPeriodo.slice(1).toLowerCase()}
+                  </span>
+                )}
+              </span>
+            )}
+            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">CPP · PEN · IGV 18 %</span>
+            {ultimoCierre && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-white/90 ring-1 ring-white/15">
+                <Lock className="h-3 w-3" /> Último cierre: {ultimoCierre}
+              </span>
+            )}
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              Bienvenido nuevamente{usuario ? `, ${usuario}` : ''}
+            </h1>
+            {empresa ? (
+              <p className="mt-1 text-sm text-white/90">
+                <span className="font-semibold text-white">{empresa.razon_social}</span>
+                <span className="text-white/70"> · RUC {empresa.ruc}</span>
+              </p>
+            ) : (
+              <p className="mt-1 text-sm text-white/90">Seleccione una empresa para ver su información.</p>
+            )}
+            <p className="mt-1 max-w-xl text-xs text-white/70">
+              Supervisa tu inventario, revisa alertas y cierra el período con información confiable.
             </p>
-          ) : (
-            <p className="mt-1 text-sm text-white/90">Seleccione una empresa para ver su información.</p>
-          )}
-          <p className="mt-1 max-w-xl text-xs text-white/70">
-            Supervisa tu inventario, revisa alertas y cierra el período con información confiable.
-          </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onVerOperaciones}
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white shadow-sm transition-[background-color,filter,transform] duration-150 motion-safe:active:scale-[0.96] ${
+                tema
+                  ? 'bg-[color:var(--tenant-dash-accent)] ring-1 ring-white/15 hover:brightness-110'
+                  : 'bg-blue-500 hover:bg-blue-400'
+              }`}
+            >
+              <ArrowRight className="h-3.5 w-3.5" /> Ver operaciones
+            </button>
+            <button
+              type="button"
+              onClick={onNuevaCompra}
+              data-acceso="/comprobantes?clase=COMPRA&nuevo=1"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-3.5 text-xs font-semibold text-white ring-1 ring-white/20 transition-[background-color,transform] duration-150 hover:bg-white/20 motion-safe:active:scale-[0.96]"
+            >
+              <ShoppingCart className="h-3.5 w-3.5" /> Nueva Compra
+            </button>
+            <button
+              type="button"
+              onClick={onNuevaVenta}
+              data-acceso="/comprobantes?clase=VENTA&nuevo=1"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-3.5 text-xs font-semibold text-white ring-1 ring-white/20 transition-[background-color,transform] duration-150 hover:bg-white/20 motion-safe:active:scale-[0.96]"
+            >
+              <Receipt className="h-3.5 w-3.5" /> Nueva Venta
+            </button>
+            <button
+              type="button"
+              onClick={onActualizar}
+              disabled={cargando}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-white/90 transition-[background-color,transform] duration-150 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60 motion-safe:enabled:active:scale-[0.96]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${cargando ? 'animate-spin' : ''}`} /> Actualizar
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onVerOperaciones}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-500 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-400"
-          >
-            <ArrowRight className="h-3.5 w-3.5" /> Ver operaciones
-          </button>
-          <button
-            type="button"
-            onClick={onNuevaCompra}
-            data-acceso="/comprobantes?clase=COMPRA&nuevo=1"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3.5 text-xs font-semibold text-white ring-1 ring-white/20 transition-colors hover:bg-white/20"
-          >
-            <ShoppingCart className="h-3.5 w-3.5" /> Nueva Compra
-          </button>
-          <button
-            type="button"
-            onClick={onNuevaVenta}
-            data-acceso="/comprobantes?clase=VENTA&nuevo=1"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3.5 text-xs font-semibold text-white ring-1 ring-white/20 transition-colors hover:bg-white/20"
-          >
-            <Receipt className="h-3.5 w-3.5" /> Nueva Venta
-          </button>
-          <button
-            type="button"
-            onClick={onActualizar}
-            disabled={cargando}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-white/90 transition-colors hover:bg-white/10 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${cargando ? 'animate-spin' : ''}`} /> Actualizar
-          </button>
-        </div>
+        <div className="hidden shrink-0 md:block"><Ilustracion /></div>
       </div>
-      <div className="hidden shrink-0 md:block"><Ilustracion /></div>
-    </div>
-  </section>
-);
+    </section>
+  );
+};
 
 export default BannerBienvenida;

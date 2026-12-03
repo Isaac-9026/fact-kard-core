@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Receipt,
@@ -29,6 +29,7 @@ import {
   type ResumenCierre,
 } from '../../utils/dashboard';
 import { BannerBienvenida } from '../../components/dashboard/BannerBienvenida';
+import { generarThemingDashboard } from '../../utils/identidadEmpresa';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 
@@ -126,8 +127,13 @@ export const DashboardPage: React.FC = () => {
     { texto: 'Formato 13.1', ruta: '/formato-13-1', icono: <FileCheck2 className="h-3.5 w-3.5" /> },
   ];
 
+  const temaDashboard = useMemo(
+    () => generarThemingDashboard(empresaActiva?.color_tema),
+    [empresaActiva?.color_tema]
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" style={temaDashboard as React.CSSProperties | undefined}>
       <BannerBienvenida
         usuario={usuario?.username ?? null}
         empresa={empresaActiva ?? null}
@@ -178,7 +184,7 @@ export const DashboardPage: React.FC = () => {
         <CardHeader className="flex flex-col gap-3 space-y-0 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <FileCheck2 className="h-4 w-4 text-blue-600" /> Cierre del mes {datos.periodo ? etiqueta : ''}
+              <FileCheck2 className="h-4 w-4 text-[color:var(--tenant-dash-accent-text,#2563eb)]" /> Cierre del mes {datos.periodo ? etiqueta : ''}
             </CardTitle>
             <CardDescription className="mt-0.5 text-xs">
               Registro → Kardex → Incidencias → Cierre y Formato 13.1
@@ -187,13 +193,22 @@ export const DashboardPage: React.FC = () => {
           <div className="flex items-center gap-3">
             <div className="w-40">
               <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                <div className={`h-full rounded-full transition-all ${listos === pasos.length ? 'bg-emerald-500' : 'bg-blue-600'}`}
-                  style={{ width: `${(listos / pasos.length) * 100}%` }} />
+                <div
+                  className={`h-full rounded-full transition-[width,background-color] duration-300 ${
+                    listos === pasos.length ? 'bg-emerald-500' : 'bg-[color:var(--tenant-dash-accent,#2563eb)]'
+                  }`}
+                  style={{ width: `${(listos / pasos.length) * 100}%` }}
+                />
               </div>
               <p className="mt-1 text-[11px] text-slate-500">{v(`${listos} de ${pasos.length} listos`)}</p>
             </div>
-            <Button size="xs" variant="primary" onClick={() => navigate('/cierres')} data-acceso="/cierres"
-              className="h-8 bg-blue-600 text-xs font-semibold hover:bg-blue-500 active:bg-blue-700">
+            <Button
+              size="xs"
+              variant="primary"
+              onClick={() => navigate('/cierres')}
+              data-acceso="/cierres"
+              className="h-8 bg-[color:var(--tenant-dash-accent,#2563eb)] text-xs font-semibold hover:bg-[color:var(--tenant-dash-accent-hover,#3b82f6)] active:bg-[color:var(--tenant-dash-accent-hover,#1d4ed8)]"
+            >
               Ir a Cierres <ArrowRight className="ml-1 h-3 w-3" />
             </Button>
           </div>

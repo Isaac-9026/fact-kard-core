@@ -62,7 +62,7 @@ export const SelectorProducto: React.FC<Props> = ({ productos, valor, onCambio }
             <li>
               <button type="button" onClick={() => elegir(null)}
                 className="flex w-full items-center justify-between px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50">
-                Todos los productos {valor === null && <Check className="h-3.5 w-3.5 text-blue-600" />}
+                Todos los productos {valor === null && <Check className="h-3.5 w-3.5 text-[color:var(--tenant-dash-accent-text,#2563eb)]" />}
               </button>
             </li>
             {opciones.map((p) => (
@@ -73,7 +73,7 @@ export const SelectorProducto: React.FC<Props> = ({ productos, valor, onCambio }
                     <span className="block truncate text-slate-800">{p.descripcion}</span>
                     <span className="font-mono text-[10px] text-slate-400">{p.codigo_interno}</span>
                   </span>
-                  {valor === p.id && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600" />}
+                  {valor === p.id && <Check className="h-3.5 w-3.5 shrink-0 text-[color:var(--tenant-dash-accent-text,#2563eb)]" />}
                 </button>
               </li>
             ))}

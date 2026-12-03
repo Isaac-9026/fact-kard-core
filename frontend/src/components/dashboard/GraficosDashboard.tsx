@@ -229,7 +229,7 @@ const TablaProductos: React.FC<{ datos: GraficosDashboardResponse; onElegir: (id
               const negativo = esNegativo(f.margen);
               return (
                 <tr key={f.producto.id} onClick={() => onElegir(f.producto.id)} title="Ver solo este producto"
-                  className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-blue-50/50">
+                  className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-[color:var(--tenant-dash-accent-soft,rgba(239,246,255,0.6))]">
                   <td className="max-w-64 px-2 py-2">
                     <p className="truncate font-medium text-slate-800" title={f.producto.descripcion}>{f.producto.descripcion}</p>
                     <p className="font-mono text-[10px] text-slate-400">{f.producto.codigo}</p>
@@ -265,7 +265,7 @@ const TablaProductos: React.FC<{ datos: GraficosDashboardResponse; onElegir: (id
       </div>
       {filas.length > 8 && (
         <button type="button" onClick={() => setTodos((t) => !t)}
-          className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-700">
+          className="mt-2 cursor-pointer text-xs font-medium text-[color:var(--tenant-dash-accent-text,#2563eb)] hover:opacity-80">
           {todos ? 'Ver menos' : `Ver los ${filas.length} productos`}
         </button>
       )}
@@ -347,9 +347,9 @@ const GraficosDashboard: React.FC<{ periodoId: number | null; empresaId: number;
       <div className="flex flex-wrap items-center gap-3">
         <SelectorProducto productos={productos} valor={productoId} onCambio={elegirProducto} />
         {filtro ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-xs text-blue-800 ring-1 ring-blue-100">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--tenant-dash-accent-soft,#eff6ff)] px-3 py-1 text-xs text-[color:var(--tenant-dash-accent-text,#1e40af)] ring-1 ring-[color:var(--tenant-dash-accent-ring,#dbeafe)]">
             Viendo solo <span className="font-semibold">{filtro.descripcion}</span>
-            <span className="font-mono text-[10px] text-blue-500">{filtro.codigo}</span>
+            <span className="font-mono text-[10px] opacity-75">{filtro.codigo}</span>
           </span>
         ) : (
           <span className="text-xs text-slate-400">Elige un producto o haz clic en una fila de la tabla para ver solo ese producto.</span>
@@ -380,7 +380,7 @@ const GraficosDashboard: React.FC<{ periodoId: number | null; empresaId: number;
           className="lg:col-span-8"
           titulo="Ventas, costo de venta y margen por mes"
           descripcion="S/ sin IGV · las notas de crédito restan"
-          icono={<BarChart3 className="h-4 w-4 text-blue-600" />}
+          icono={<BarChart3 className="h-4 w-4 text-[color:var(--tenant-dash-accent-text,#2563eb)]" />}
           extra={<Selector meses={meses} onCambio={setMeses} />}
         >
           {haySerie(barras) ? (
@@ -429,7 +429,7 @@ const GraficosDashboard: React.FC<{ periodoId: number | null; empresaId: number;
           className="lg:col-span-4"
           titulo={filtro ? 'Peso en las ventas del mes' : 'Participación en ventas'}
           descripcion={filtro ? `Frente al resto de productos · ${mesActual}` : `Productos que más venden · ${mesActual}`}
-          icono={<IconoDona className="h-4 w-4 text-blue-600" />}
+          icono={<IconoDona className="h-4 w-4 text-[color:var(--tenant-dash-accent-text,#2563eb)]" />}
         >
           {dona.length ? (
             <div>
