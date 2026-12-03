@@ -13,12 +13,14 @@ import {
   Calendar,
   Layers,
   CalendarPlus,
+  LockKeyhole,
 } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
 import {
   obtenerPeriodos,
   crearPeriodo,
   cerrarPeriodo,
+  cerrarPeriodosHasta,
   reabrirPeriodo,
   configurarIgvPeriodo,
   type Periodo,
@@ -35,6 +37,7 @@ import { Label } from '../../components/ui/label'
 import { Modal } from '../../components/ui/modal'
 import { AbrirAnioModal } from './AbrirAnioModal'
 import { textoResultado } from '../../utils/abrirAnio'
+import { mostrarCerrarHasta, pendientesHasta, textoConfirmacion, textoResultadoCierre } from '../../utils/cerrarHasta'
 
 /** Primer y último día del mes (AAAA-MM-DD); null si año o mes no son válidos. */
 const rangoDelMes = (year: number, month: number) => {
@@ -237,6 +240,30 @@ export const PeriodosPage: React.FC = () => {
     }
   }
 
+  const [cerrandoHastaId, setCerrandoHastaId] = useState<number | null>(null)
+
+  const handleCerrarHasta = async (p: Periodo) => {
+    const pendientes = pendientesHasta(periodos, p)
+    if (!window.confirm(textoConfirmacion(pendientes))) return
+    setCerrandoHastaId(p.id)
+    setError(null)
+    setSuccessMsg(null)
+    try {
+      const { ok, error: falla } = textoResultadoCierre(await cerrarPeriodosHasta(p.id))
+      if (ok) {
+        setSuccessMsg(ok)
+        setTimeout(() => setSuccessMsg(null), falla ? 12000 : 6000)
+      }
+      if (falla) setError(falla)
+    } catch (err: unknown) {
+      const respData = (err as { response?: { data?: { detail?: string } } })?.response?.data
+      setError(respData?.detail || 'Error al cerrar los períodos.')
+    } finally {
+      setCerrandoHastaId(null)
+      await cargarPeriodos()
+    }
+  }
+
   // Metrics
   const metricas = useMemo(() => {
     const abiertos = periodos.filter((p) => p.estado === 'ABIERTO').length
@@ -412,6 +439,22 @@ export const PeriodosPage: React.FC = () => {
                               title="Cerrar Período"
                             >
                               <Lock className="h-3 w-3 mr-1 text-slate-600" /> Cerrar
+                            </Button>
+                          )}
+
+                          {/* Cerrar varios meses de una vez (Solo ADMIN) */}
+                          {esAdmin && mostrarCerrarHasta(periodos, p) && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              isLoading={cerrandoHastaId === p.id}
+                              disabled={cerrandoHastaId !== null}
+                              onClick={() => handleCerrarHasta(p)}
+                              title={`Cerrar en orden los ${pendientesHasta(periodos, p).length} períodos pendientes hasta este`}
+                              data-testid={`cerrar-hasta-${p.id}`}
+                            >
+                              <LockKeyhole className="h-3 w-3 mr-1 text-slate-600" /> Cerrar hasta aquí
                             </Button>
                           )}
 

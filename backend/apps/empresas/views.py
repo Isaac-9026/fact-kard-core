@@ -24,7 +24,7 @@ from apps.empresas.serializers import (
     CierrePeriodoSerializer,
 )
 from apps.empresas.apertura_anio import abrir_anio, crear_periodo_mensual, vista_previa_anio
-from apps.empresas.services import cerrar_periodo, reabrir_periodo
+from apps.empresas.services import cerrar_periodo, cerrar_periodos_hasta, reabrir_periodo
 from apps.inventario.sustentos_pdf import (
     abrir_sustento_pdf,
     codificar_sustento,
@@ -406,6 +406,19 @@ class PeriodoCerrarView(APIView):
             'cierre': CierrePeriodoSerializer(cierre).data,
             'advertencias': advertencias,
         }, status=status.HTTP_200_OK)
+
+
+class PeriodoCerrarHastaView(APIView):
+    """Cierra en orden todos los períodos pendientes hasta este (un solo clic para varios meses)."""
+    permission_classes = [TieneEmpresaActiva, EsAdminEmpresa]
+
+    def post(self, request, pk):
+        resultado = cerrar_periodos_hasta(empresa_id=request.empresa_id, periodo_id=pk, usuario=request.user)
+        if not resultado['cerrados'] and resultado['fallo']:
+            fallo = resultado['fallo']
+            return Response({'detail': f"No se pudo cerrar {fallo['periodo']}: {fallo['detalle']}", **resultado},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return Response(resultado, status=status.HTTP_200_OK)
 
 
 class CierrePeriodoListView(APIView):

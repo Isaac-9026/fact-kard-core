@@ -190,6 +190,42 @@ def cerrar_periodo(*, empresa_id, periodo_id, usuario):
     return cierre, advertencias
 
 
+def _texto_error(error):
+    detalle = error.detail
+    if isinstance(detalle, dict):
+        detalle = detalle.get('detail', detalle)
+    if isinstance(detalle, (list, tuple)):
+        detalle = ' '.join(str(d) for d in detalle)
+    return str(detalle)
+
+
+def cerrar_periodos_hasta(*, empresa_id, periodo_id, usuario):
+    """
+    Cierra en orden todos los períodos pendientes (ABIERTO o DESACTUALIZADO) hasta el indicado,
+    incluido. Cada mes se cierra con cerrar_periodo (mismas validaciones, snapshot y auditoría) en
+    su propia transacción: si uno falla, se detiene ahí y los anteriores quedan cerrados.
+    """
+    objetivo = Periodo.objects.filter(id=periodo_id, empresa_id=empresa_id).first()
+    if not objetivo:
+        raise ValidationError({'detail': 'Período no encontrado en la empresa activa.'})
+    if objetivo.estado == 'CERRADO':
+        raise ValidationError({'detail': 'El período ya se encuentra cerrado.'})
+    pendientes = list(Periodo.objects.filter(
+        empresa_id=empresa_id, orden__lte=objetivo.orden, estado__in=['ABIERTO', 'DESACTUALIZADO'],
+    ).order_by('orden'))
+    cerrados, advertencias, fallo = [], [], None
+    for periodo in pendientes:
+        etiqueta = f'{periodo.anio}-{periodo.mes:02d}'
+        try:
+            _, avisos = cerrar_periodo(empresa_id=empresa_id, periodo_id=periodo.id, usuario=usuario)
+        except ValidationError as error:
+            fallo = {'periodo_id': periodo.id, 'periodo': etiqueta, 'detalle': _texto_error(error)}
+            break
+        cerrados.append(etiqueta)
+        advertencias.extend(avisos or [])
+    return {'cerrados': cerrados, 'total_pendientes': len(pendientes), 'fallo': fallo, 'advertencias': advertencias}
+
+
 @transaction.atomic
 def reabrir_periodo(*, empresa_id, periodo_id, usuario, motivo):
     periodo = Periodo.objects.select_for_update().filter(id=periodo_id, empresa_id=empresa_id).first()

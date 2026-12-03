@@ -65,6 +65,19 @@ export const cerrarPeriodo = async (id: number): Promise<{ mensaje: string; peri
   return data;
 };
 
+export interface ResultadoCerrarHasta {
+  cerrados: string[];
+  total_pendientes: number;
+  fallo: { periodo_id: number; periodo: string; detalle: string } | null;
+  advertencias: unknown[];
+}
+
+/** Cierra en orden todos los períodos pendientes hasta `id` (incluido). */
+export const cerrarPeriodosHasta = async (id: number): Promise<ResultadoCerrarHasta> => {
+  const { data } = await apiClient.post<ResultadoCerrarHasta>(`/empresas/periodos/${id}/cerrar-hasta/`);
+  return data;
+};
+
 export const reabrirPeriodo = async (id: number, payload: ReabrirPeriodoPayload): Promise<ReaperturaResponse> => {
   const { data } = await apiClient.post<ReaperturaResponse>(`/empresas/periodos/${id}/reabrir/`, payload);
   return data;
