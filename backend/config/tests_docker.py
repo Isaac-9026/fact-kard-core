@@ -138,6 +138,7 @@ class ComposeCoreTests(SimpleTestCase):
         self.assertIn('client_max_body_size 25m;', conf)
         self.assertIn('location ~ "^/media/(empresas/[0-9]+/logos/[0-9a-f]{32}\\.webp)$"', conf)
         self.assertIn('location /media/ {'+chr(10)+'        return 404;', conf)
+        self.assertEqual(conf.count("frame-src 'self' blob:"), 2)
 
     def test_limites_de_memoria_y_reinicio(self):
         for nombre, servicio in self.servicios.items():

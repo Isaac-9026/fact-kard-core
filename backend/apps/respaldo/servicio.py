@@ -261,11 +261,14 @@ def _copiar_arbol(origen, destino_rel, base, tipo, archivos, resultado):
     origen = Path(origen)
     for actual, dirs, nombres in os.walk(origen, followlinks=False):
         actual = Path(actual)
+        dirs.sort()
         for d in list(dirs):
+            if tipo == 'media' and actual == origen and d == 'capturas_tmp':
+                dirs.remove(d)
+                continue
             if (actual / d).is_symlink():
                 dirs.remove(d)
                 resultado.advertencias.append(f'{tipo}: enlace simbólico omitido ({(actual / d).relative_to(origen).as_posix()}).')
-        dirs.sort()
         for nombre in sorted(nombres):
             ruta = actual / nombre
             relativa = ruta.relative_to(origen).as_posix()
@@ -331,7 +334,7 @@ def crear_respaldo(*, destino=None, externo=None, momento=None, aplicar_retencio
         else:
             _copiar_arbol(art, 'artefactos', parcial, 'artefactos', archivos, resultado)
             componentes['artefactos'] = {'estado': 'OK', 'archivos': len(archivos) - antes}
-        # 3. MEDIA_ROOT (logos). Las capturas OCR/XML todavía no se guardan en disco (solo su hash).
+        # 3. MEDIA_ROOT (logos permanentes). Las capturas temporales previas a confirmación (capturas_tmp/) se excluyen.
         media = Path(settings.MEDIA_ROOT)
         antes = len(archivos)
         if media.is_dir():

@@ -354,6 +354,18 @@ class PoliticaArchivosTests(BaseRespaldo):
                          'media/empresas/7/logos/c.jpeg', 'media/empresas/7/logos/d.PNG'):
             self.assertIn(esperado, rutas)
 
+    def test_excluye_capturas_tmp_en_media(self):
+        (self.e.media / 'capturas_tmp' / 'empresa_1').mkdir(parents=True)
+        (self.e.media / 'capturas_tmp' / 'empresa_1' / 'temporal.pdf').write_bytes(b'%PDF-1.7 tmp')
+        (self.e.media / 'capturas_tmp' / 'empresa_1' / 'temporal.webp').write_bytes(b'RIFFwebp')
+
+        res = self.crear()
+        self.assertTrue(res.ok, res.errores)
+        m = self.manifest(res.ruta)
+        rutas = {a['ruta'] for a in m['archivos']}
+        self.assertFalse(any('capturas_tmp' in r for r in rutas), rutas)
+        self.assertFalse((res.ruta / 'media' / 'capturas_tmp').exists())
+
     def test_es_sensible(self):
         for nombre in ('.env', '.env.production', 'prod.env', 'x.pfx', 'X.PEM', 'llave.key', 'id_rsa', 'mi_password.xml',
                        'Credentials.zip', 'clave_privada.pdf'):

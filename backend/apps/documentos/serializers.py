@@ -396,6 +396,8 @@ class CapturaCampoSerializer(serializers.ModelSerializer):
 class DocumentoCapturaListSerializer(serializers.ModelSerializer):
     subido_por_username = serializers.ReadOnlyField(source='subido_por.username')
     total_campos = serializers.SerializerMethodField()
+    documento_estado = serializers.SerializerMethodField()
+    documento_serie_numero = serializers.SerializerMethodField()
 
     class Meta:
         model = DocumentoCaptura
@@ -406,6 +408,8 @@ class DocumentoCapturaListSerializer(serializers.ModelSerializer):
             'hash_sha256',
             'estado_proceso',
             'documento_id',
+            'documento_estado',
+            'documento_serie_numero',
             'subido_por',
             'subido_por_username',
             'creado_en',
@@ -416,11 +420,20 @@ class DocumentoCapturaListSerializer(serializers.ModelSerializer):
     def get_total_campos(self, obj):
         return obj.campos.count()
 
+    def get_documento_estado(self, obj):
+        return obj.documento.estado if obj.documento else None
+
+    def get_documento_serie_numero(self, obj):
+        if obj.documento:
+            return f"{obj.documento.serie_normalizada}-{obj.documento.numero_normalizado}"
+        return None
+
 
 class DocumentoCapturaDetailSerializer(serializers.ModelSerializer):
     subido_por_username = serializers.ReadOnlyField(source='subido_por.username')
     campos = CapturaCampoSerializer(many=True, read_only=True)
     documento_serie_numero = serializers.SerializerMethodField()
+    documento_estado = serializers.SerializerMethodField()
     # QA2-001: estado de homologación de cada línea con la misma regla que el borrador
     # (apps.inventario.homologacion), en cuanto el XML se sube: proveedor, equivalencia aplicada
     # y líneas pendientes.
@@ -435,6 +448,7 @@ class DocumentoCapturaDetailSerializer(serializers.ModelSerializer):
             'hash_sha256',
             'estado_proceso',
             'documento_id',
+            'documento_estado',
             'documento_serie_numero',
             'subido_por',
             'subido_por_username',
@@ -447,6 +461,9 @@ class DocumentoCapturaDetailSerializer(serializers.ModelSerializer):
     def get_homologacion(self, obj):
         from apps.inventario.homologacion import homologacion_de_captura
         return homologacion_de_captura(obj)
+
+    def get_documento_estado(self, obj):
+        return obj.documento.estado if obj.documento else None
 
     def get_documento_serie_numero(self, obj):
         if obj.documento:

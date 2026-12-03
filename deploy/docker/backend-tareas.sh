@@ -59,6 +59,7 @@ ciclo_respaldo() {
         else
             echo "[tareas] $(date '+%F %T') ERROR: el respaldo falló; se reintentará mañana. Revise los logs." >&2
         fi
+        python manage.py limpiar_capturas_temporales --dias 30 || true
         sleep 61 &
         SLEEP_PID=$!
         wait "$SLEEP_PID" || true

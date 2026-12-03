@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../../context/useAuth';
 import {
@@ -8,6 +8,7 @@ import {
   crearEquivalencia,
   eliminarCaptura,
   generarBorradorDesdeCaptura,
+  obtenerArchivoCaptura,
   obtenerCapturaDetalle,
   obtenerCapturas,
   obtenerEquivalencias,
@@ -167,6 +168,23 @@ export const CapturaHomologacionPage: React.FC = () => {
   const [modoAjuste, setModoAjuste] = useState<'pagina' | 'ancho' | 'zoom'>('pagina');
   const [esPantallaCompleta, setEsPantallaCompleta] = useState<boolean>(false);
   const [archivosCache, setArchivosCache] = useState<Record<string, { url: string; tipo: 'image' | 'pdf' | 'xml'; nombre: string }>>({});
+  const [previewRemota, setPreviewRemota] = useState<{
+    capturaId: number;
+    estado: 'lista' | 'no_disponible';
+    url?: string;
+    tipo?: 'image' | 'pdf';
+    nombre?: string;
+  } | null>(null);
+  const [capturaADescartar, setCapturaADescartar] = useState<DocumentoCaptura | null>(null);
+  const urlsObjetoRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const urls = urlsObjetoRef.current;
+    return () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls.clear();
+    };
+  }, []);
 
   // Edición en línea de campos
   const [editingCampoId, setEditingCampoId] = useState<number | null>(null);
@@ -370,7 +388,9 @@ export const CapturaHomologacionPage: React.FC = () => {
         const isImg = file.type.startsWith('image/') || /\.(jpg|jpeg|png|webp)$/i.test(file.name);
         const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
         setPreUploadFileType(isImg ? 'image' : isPdf ? 'pdf' : /\.xml$/i.test(file.name) ? 'xml' : 'other');
-        setPreUploadPreviewUrl(URL.createObjectURL(file));
+        const nuevaUrl = URL.createObjectURL(file);
+        urlsObjetoRef.current.add(nuevaUrl);
+        setPreUploadPreviewUrl(nuevaUrl);
       } else {
         if (preUploadPreviewUrl) URL.revokeObjectURL(preUploadPreviewUrl);
         setPreUploadPreviewUrl(null);
@@ -455,6 +475,7 @@ export const CapturaHomologacionPage: React.FC = () => {
       setSuccessMsg(res.mensaje || 'Archivo procesado exitosamente.');
 
       const fileUrl = URL.createObjectURL(currentFile);
+      urlsObjetoRef.current.add(fileUrl);
       const fileCat: 'image' | 'pdf' | 'xml' = currentFileType === 'image' ? 'image' : currentFileType === 'pdf' ? 'pdf' : 'xml';
       setArchivosCache((prev) => ({
         ...prev,
@@ -496,18 +517,38 @@ export const CapturaHomologacionPage: React.FC = () => {
     }
   };
 
-  // Descartar captura de prueba o errónea
-  const handleDescartarCaptura = async (id: number) => {
-    if (!window.confirm('¿Está seguro de descartar esta captura? Esta acción no se puede deshacer.')) {
-      return;
-    }
+  const puedeDescartarCaptura = (c: DocumentoCaptura): boolean =>
+    c.documento_id === null || c.documento_estado === 'BORRADOR';
+
+  // Confirmar descarte de captura (y de su borrador asociado si aún está en BORRADOR)
+  const confirmarDescartarCaptura = async () => {
+    if (!capturaADescartar) return;
+    const objetivo = capturaADescartar;
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       setLoading(true);
-      await eliminarCaptura(id);
-      setSuccessMsg('Captura descartada exitosamente.');
-      if (selectedCapturaId === id) {
+      await eliminarCaptura(objetivo.id);
+      setCapturaADescartar(null);
+      setSuccessMsg(
+        objetivo.documento_id !== null
+          ? 'Captura y borrador asociado eliminados exitosamente.'
+          : 'Captura descartada exitosamente.',
+      );
+      setArchivosCache((prev) => {
+        const copia = { ...prev };
+        delete copia[String(objetivo.id)];
+        delete copia[`hash_${objetivo.hash_sha256}`];
+        return copia;
+      });
+      try {
+        sessionStorage.removeItem(`fk_captura_${objetivo.id}`);
+        sessionStorage.removeItem(`fk_captura_hash_${objetivo.hash_sha256}`);
+        sessionStorage.removeItem(`fk_captura_meta_${objetivo.id}`);
+      } catch {
+        // Ignore
+      }
+      if (selectedCapturaId === objetivo.id) {
         setSelectedCapturaId(null);
         actualizarDetalle(null);
       }
@@ -519,8 +560,71 @@ export const CapturaHomologacionPage: React.FC = () => {
     }
   };
 
+  const tienePreviewEnCacheLocal = useMemo(() => {
+    if (!capturaDetalle) return false;
+    if (archivosCache[String(capturaDetalle.id)] || archivosCache[`hash_${capturaDetalle.hash_sha256}`]) {
+      return true;
+    }
+    try {
+      const dataUrl =
+        sessionStorage.getItem(`fk_captura_${capturaDetalle.id}`) ||
+        sessionStorage.getItem(`fk_captura_hash_${capturaDetalle.hash_sha256}`);
+      const metaStr = sessionStorage.getItem(`fk_captura_meta_${capturaDetalle.id}`);
+      return Boolean(dataUrl && metaStr);
+    } catch {
+      return false;
+    }
+  }, [capturaDetalle, archivosCache]);
 
-  // Resolución de la vista previa del comprobante original (memoria o sessionStorage)
+  const capturaIdPreview = capturaDetalle?.id ?? null;
+  const capturaTipoPreview = capturaDetalle?.tipo ?? null;
+  const capturaRutaPreview = capturaDetalle?.ruta_archivo ?? '';
+
+  useEffect(() => {
+    if (!capturaIdPreview || !capturaTipoPreview || capturaTipoPreview === 'XML' || tienePreviewEnCacheLocal) {
+      return;
+    }
+    let cancelado = false;
+    let urlCreada: string | null = null;
+
+    obtenerArchivoCaptura(capturaIdPreview)
+      .then((blob) => {
+        if (cancelado) return;
+        const nombre = capturaRutaPreview.split('/').pop() || `captura_${capturaIdPreview}`;
+        const esPdf = blob.type === 'application/pdf' || /\.pdf$/i.test(nombre);
+        urlCreada = URL.createObjectURL(blob);
+        setPreviewRemota({
+          capturaId: capturaIdPreview,
+          estado: 'lista',
+          url: urlCreada,
+          tipo: esPdf ? 'pdf' : 'image',
+          nombre,
+        });
+      })
+      .catch(() => {
+        if (cancelado) return;
+        setPreviewRemota({
+          capturaId: capturaIdPreview,
+          estado: 'no_disponible',
+        });
+      });
+
+    return () => {
+      cancelado = true;
+      if (urlCreada) {
+        URL.revokeObjectURL(urlCreada);
+      }
+    };
+  }, [capturaIdPreview, capturaTipoPreview, capturaRutaPreview, tienePreviewEnCacheLocal]);
+
+  const cargandoPreviewRemota = Boolean(
+    capturaDetalle &&
+      capturaDetalle.tipo !== 'XML' &&
+      !tienePreviewEnCacheLocal &&
+      previewRemota?.capturaId !== capturaDetalle.id,
+  );
+
+  // Resolución de la vista previa del comprobante original (memoria, sessionStorage o servidor)
   const previewActiva = useMemo(() => {
     if (!capturaDetalle) return null;
     const enMemoria = archivosCache[String(capturaDetalle.id)] || archivosCache[`hash_${capturaDetalle.hash_sha256}`];
@@ -535,8 +639,17 @@ export const CapturaHomologacionPage: React.FC = () => {
     } catch {
       // Ignore
     }
+    if (
+      previewRemota &&
+      previewRemota.capturaId === capturaDetalle.id &&
+      previewRemota.estado === 'lista' &&
+      previewRemota.url &&
+      previewRemota.tipo
+    ) {
+      return { url: previewRemota.url, tipo: previewRemota.tipo, nombre: previewRemota.nombre || '' };
+    }
     return null;
-  }, [capturaDetalle, archivosCache]);
+  }, [capturaDetalle, archivosCache, previewRemota]);
 
   const handleZoomIn = () => {
     setModoAjuste('zoom');
@@ -600,6 +713,7 @@ export const CapturaHomologacionPage: React.FC = () => {
     if (e.target.files && e.target.files.length > 0 && capturaDetalle) {
       const file = e.target.files[0];
       const url = URL.createObjectURL(file);
+      urlsObjetoRef.current.add(url);
       const isImg = file.type.startsWith('image/') || /\.(jpg|jpeg|png|webp)$/i.test(file.name);
       const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
       const cat: 'image' | 'pdf' | 'xml' = isImg ? 'image' : isPdf ? 'pdf' : 'xml';
@@ -1420,15 +1534,15 @@ export const CapturaHomologacionPage: React.FC = () => {
                               >
                                 {c.estado_proceso}
                               </Badge>
-                              {!isDraftGenerated && c.documento_id === null && (
+                              {puedeDescartarCaptura(c) && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    handleDescartarCaptura(c.id);
+                                    setCapturaADescartar(c);
                                   }}
-                                  className="text-slate-400 hover:text-rose-600 p-0.5 rounded transition-colors"
-                                  title="Descartar captura"
+                                  className="text-slate-400 hover:text-rose-600 p-0.5 rounded transition-colors cursor-pointer"
+                                  title={c.documento_id !== null ? 'Eliminar captura y su borrador' : 'Descartar captura'}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -1696,7 +1810,22 @@ export const CapturaHomologacionPage: React.FC = () => {
                           )}
 
                           <CardContent className="p-2.5 flex-1 min-h-0 overflow-hidden flex flex-col">
-                            {previewActiva ? (
+                            {capturaDetalle.tipo === 'XML' ? (
+                              <div className="rounded border border-indigo-200 bg-indigo-50/60 p-4 text-xs text-indigo-900 flex items-center gap-3">
+                                <FileCode className="h-8 w-8 text-indigo-600 shrink-0" />
+                                <div>
+                                  <p className="font-semibold">Comprobante XML UBL 2.1</p>
+                                  <p className="text-xs text-indigo-800 font-medium mt-0.5">
+                                    Comprobante XML UBL 2.1 — datos extraídos directamente de la estructura electrónica.
+                                  </p>
+                                </div>
+                              </div>
+                            ) : cargandoPreviewRemota ? (
+                              <div className="rounded-lg border border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-600 space-y-2">
+                                <Loader2 className="h-6 w-6 text-indigo-600 animate-spin mx-auto" />
+                                <p className="font-medium text-slate-700">Cargando vista previa desde el servidor...</p>
+                              </div>
+                            ) : previewActiva ? (
                               previewActiva.tipo === 'image' ? (
                                 <>
                                   <div className="overflow-auto rounded-lg border border-slate-300/80 bg-slate-200/75 p-3 flex flex-col items-center justify-start flex-1 min-h-[360px] xl:max-h-[calc(100vh-250px)] shadow-inner">
@@ -1765,9 +1894,9 @@ export const CapturaHomologacionPage: React.FC = () => {
                             ) : (
                               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-600 space-y-2">
                                 <FileText className="h-7 w-7 text-slate-400 mx-auto" />
-                                <p className="font-semibold text-slate-800">Vista previa no disponible en la sesión</p>
+                                <p className="font-semibold text-slate-800">Vista previa no disponible</p>
                                 <p className="text-xs text-slate-600 max-w-xs mx-auto">
-                                  Vincule el archivo original desde su equipo para renderizarlo aquí sin volver a subirlo al servidor.
+                                  El archivo temporal ya no está disponible en el servidor (captura antigua o comprobante ya confirmado). Puede vincular el archivo local si necesita visualizarlo.
                                 </p>
                                 <div className="pt-1">
                                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer shadow-xs transition-colors">
@@ -1775,7 +1904,7 @@ export const CapturaHomologacionPage: React.FC = () => {
                                     Vincular archivo local
                                     <input
                                       type="file"
-                                      accept=".pdf,.jpg,.jpeg,.png,.webp,.xml"
+                                      accept=".pdf,.jpg,.jpeg,.png,.webp"
                                       onChange={handleVincularArchivoLocal}
                                       className="hidden"
                                     />
@@ -3035,6 +3164,79 @@ export const CapturaHomologacionPage: React.FC = () => {
                 </Button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {/* Modal de confirmación para descartar captura (y su borrador si existe) */}
+      {capturaADescartar && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-2xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar eliminación de captura"
+        >
+          <section className="w-full max-w-md rounded-xl bg-white shadow-xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-rose-600" />
+                {capturaADescartar.documento_id !== null
+                  ? 'Eliminar captura y borrador'
+                  : 'Descartar captura'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCapturaADescartar(null)}
+                disabled={loading}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded cursor-pointer"
+                aria-label="Cerrar modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-600">
+              {capturaADescartar.documento_id !== null ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 space-y-1">
+                  <p className="font-semibold">
+                    Esta captura ya generó un borrador
+                    {capturaADescartar.documento_serie_numero
+                      ? ` (${capturaADescartar.documento_serie_numero})`
+                      : ` (Doc #${capturaADescartar.documento_id})`}
+                    ; al eliminarla se borrará también el borrador asociado.
+                  </p>
+                  <p>Esta acción no se puede deshacer y eliminará el archivo temporal del servidor.</p>
+                </div>
+              ) : (
+                <p>
+                  ¿Está seguro de descartar la captura{' '}
+                  <strong className="text-slate-900">
+                    #{capturaADescartar.id} ({capturaADescartar.ruta_archivo.split('/').pop()})
+                  </strong>
+                  ? Se eliminarán los datos extraídos y el archivo temporal del servidor.
+                </p>
+              )}
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCapturaADescartar(null)}
+                disabled={loading}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={confirmarDescartarCaptura}
+                disabled={loading}
+              >
+                {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Trash2 className="h-3.5 w-3.5 mr-1.5" />}
+                {capturaADescartar.documento_id !== null ? 'Eliminar ambos' : 'Descartar captura'}
+              </Button>
+            </div>
           </section>
         </div>
       )}

@@ -21,7 +21,14 @@ from rest_framework.exceptions import ValidationError
 
 logger = logging.getLogger(__name__)
 
-from apps.documentos.uploads import nombre_seguro, validar_archivo_captura
+from apps.documentos.uploads import (
+    TIPOS_CON_ARCHIVO_TMP,
+    eliminar_archivo_captura_si_huerfano,
+    guardar_archivo_captura_tmp,
+    nombre_seguro,
+    prefijo_captura_tmp_empresa,
+    validar_archivo_captura,
+)
 from apps.documentos.afectacion_igv import (
     TOLERANCIA_IGV, igv_esperado, resolver_afectacion, tasa_igv, validar_igv_linea,
 )
@@ -1041,94 +1048,121 @@ def procesar_subida_captura(
     """
     content = archivo.read()
     hash_sha256 = calcular_hash_sha256(content)
+    tipo_upper = tipo.upper()
+    nombre_limpio = nombre_archivo or nombre_seguro(archivo.name)
 
     # Verificar si ya existe idéntico en la empresa
-    existente = DocumentoCaptura.objects.filter(
-        empresa_id=empresa_id,
-        hash_sha256=hash_sha256,
-    ).first()
-
-    if existente is not None:
-        return existente, False
-
-    captura = DocumentoCaptura.objects.create(
-        empresa_id=empresa_id,
-        tipo=tipo.upper(),
-        # Bloque 6: nombre saneado (sin rutas); el archivo aún no se almacena en disco.
-        ruta_archivo=f"uploads/{tipo.lower()}/{nombre_archivo or nombre_seguro(archivo.name)}",
-        hash_sha256=hash_sha256,
-        estado_proceso='PROCESADO',
-        subido_por=usuario,
+    existente = (
+        DocumentoCaptura.objects.select_related('documento')
+        .filter(empresa_id=empresa_id, hash_sha256=hash_sha256)
+        .first()
     )
 
-    if tipo.upper() == 'XML':
-        datos = parsear_xml_ubl(content)
-        # Poblar cabecera (confianza 100% para XML electrónico estructurado)
-        conf_xml = Decimal('100.0000')
-        for nombre, valor in datos['cabecera'].items():
-            CapturaCampo.objects.create(
-                documento_captura=captura,
-                seccion='CABECERA',
-                numero_linea=None,
-                nombre_campo=nombre,
-                valor_extraido=str(valor) if valor is not None else '',
-                confianza=conf_xml,
+    if existente is not None:
+        # Si es captura activa (pendiente o en BORRADOR) sin archivo físico en disco, restaurarlo.
+        if (
+            tipo_upper in TIPOS_CON_ARCHIVO_TMP
+            and (existente.documento_id is None or existente.documento.estado == 'BORRADOR')
+            and not existente.ruta_archivo.startswith(prefijo_captura_tmp_empresa(empresa_id))
+        ):
+            ruta_restaurada, _ = guardar_archivo_captura_tmp(
+                content, nombre_limpio, hash_sha256, empresa_id,
             )
+            existente.ruta_archivo = ruta_restaurada
+            existente.save(update_fields=['ruta_archivo'])
+        return existente, False
 
-        # Poblar detalle
-        for item in datos['detalles']:
-            num_linea = item['numero_linea']
-            for campo_nombre in ('codigo_externo', 'descripcion', 'unidad_medida', 'cantidad', 'precio_unitario',
-                                 'valor_total', 'igv', 'codigo_afectacion_igv'):
-                val = item.get(campo_nombre)
-                CapturaCampo.objects.create(
-                    documento_captura=captura,
-                    seccion='DETALLE',
-                    numero_linea=num_linea,
-                    nombre_campo=campo_nombre,
-                    valor_extraido=str(val) if val is not None else '',
-                    confianza=conf_xml,
-                )
-
+    creado_en_disco = False
+    if tipo_upper in TIPOS_CON_ARCHIVO_TMP:
+        ruta_archivo, creado_en_disco = guardar_archivo_captura_tmp(
+            content, nombre_limpio, hash_sha256, empresa_id,
+        )
     else:
-        # OCR para PDF, IMAGEN o ESCANER
-        datos = extraer_ocr_basico(content, archivo.name, texto_ocr)
-        for nombre, tupla in datos['cabecera'].items():
-            valor, conf = tupla
-            CapturaCampo.objects.create(
-                documento_captura=captura,
-                seccion='CABECERA',
-                numero_linea=None,
-                nombre_campo=nombre,
-                valor_extraido=str(valor) if valor is not None else '',
-                confianza=conf,
+        ruta_archivo = f"uploads/{tipo.lower()}/{nombre_limpio}"
+
+    try:
+        with transaction.atomic():
+            captura = DocumentoCaptura.objects.create(
+                empresa_id=empresa_id,
+                tipo=tipo_upper,
+                ruta_archivo=ruta_archivo,
+                hash_sha256=hash_sha256,
+                estado_proceso='PROCESADO',
+                subido_por=usuario,
             )
 
-        for item in datos['detalles']:
-            num_linea = item['numero_linea']
-            conf_det = item.get('confianza', Decimal('80.0000'))
-            for campo_nombre in ('codigo_externo', 'descripcion', 'unidad_medida', 'cantidad', 'precio_unitario',
-                                 'valor_total', 'igv', 'afectacion_igv'):
-                val = item.get(campo_nombre)
-                CapturaCampo.objects.create(
-                    documento_captura=captura,
-                    seccion='DETALLE',
-                    numero_linea=num_linea,
-                    nombre_campo=campo_nombre,
-                    valor_extraido=str(val) if val is not None else '',
-                    confianza=item.get('confianzas', {}).get(campo_nombre, conf_det),
-                )
+            if tipo_upper == 'XML':
+                datos = parsear_xml_ubl(content)
+                # Poblar cabecera (confianza 100% para XML electrónico estructurado)
+                conf_xml = Decimal('100.0000')
+                for nombre, valor in datos['cabecera'].items():
+                    CapturaCampo.objects.create(
+                        documento_captura=captura,
+                        seccion='CABECERA',
+                        numero_linea=None,
+                        nombre_campo=nombre,
+                        valor_extraido=str(valor) if valor is not None else '',
+                        confianza=conf_xml,
+                    )
 
-        # Si hay alertas de consistencia o validación, registrarlas para la vista previa
-        for alerta in datos.get('alertas', []):
-            CapturaCampo.objects.create(
-                documento_captura=captura,
-                seccion='CABECERA',
-                numero_linea=None,
-                nombre_campo='alerta_validacion',
-                valor_extraido=alerta,
-                confianza=Decimal('50.0000'),
-            )
+                # Poblar detalle
+                for item in datos['detalles']:
+                    num_linea = item['numero_linea']
+                    for campo_nombre in ('codigo_externo', 'descripcion', 'unidad_medida', 'cantidad', 'precio_unitario',
+                                         'valor_total', 'igv', 'codigo_afectacion_igv'):
+                        val = item.get(campo_nombre)
+                        CapturaCampo.objects.create(
+                            documento_captura=captura,
+                            seccion='DETALLE',
+                            numero_linea=num_linea,
+                            nombre_campo=campo_nombre,
+                            valor_extraido=str(val) if val is not None else '',
+                            confianza=conf_xml,
+                        )
+
+            else:
+                # OCR para PDF, IMAGEN o ESCANER
+                datos = extraer_ocr_basico(content, archivo.name, texto_ocr)
+                for nombre, tupla in datos['cabecera'].items():
+                    valor, conf = tupla
+                    CapturaCampo.objects.create(
+                        documento_captura=captura,
+                        seccion='CABECERA',
+                        numero_linea=None,
+                        nombre_campo=nombre,
+                        valor_extraido=str(valor) if valor is not None else '',
+                        confianza=conf,
+                    )
+
+                for item in datos['detalles']:
+                    num_linea = item['numero_linea']
+                    conf_det = item.get('confianza', Decimal('80.0000'))
+                    for campo_nombre in ('codigo_externo', 'descripcion', 'unidad_medida', 'cantidad', 'precio_unitario',
+                                         'valor_total', 'igv', 'afectacion_igv'):
+                        val = item.get(campo_nombre)
+                        CapturaCampo.objects.create(
+                            documento_captura=captura,
+                            seccion='DETALLE',
+                            numero_linea=num_linea,
+                            nombre_campo=campo_nombre,
+                            valor_extraido=str(val) if val is not None else '',
+                            confianza=item.get('confianzas', {}).get(campo_nombre, conf_det),
+                        )
+
+                # Si hay alertas de consistencia o validación, registrarlas para la vista previa
+                for alerta in datos.get('alertas', []):
+                    CapturaCampo.objects.create(
+                        documento_captura=captura,
+                        seccion='CABECERA',
+                        numero_linea=None,
+                        nombre_campo='alerta_validacion',
+                        valor_extraido=alerta,
+                        confianza=Decimal('50.0000'),
+                    )
+    except BaseException:
+        if creado_en_disco:
+            eliminar_archivo_captura_si_huerfano(ruta_archivo, empresa_id)
+        raise
 
     registrar_auditoria(
         empresa_id=empresa_id,

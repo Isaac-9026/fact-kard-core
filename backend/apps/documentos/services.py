@@ -10,7 +10,8 @@ from rest_framework.exceptions import ValidationError
 
 from apps.auditoria.services import registrar_auditoria
 from apps.catalogos.models import TipoCambio, TipoComprobante, TipoOperacion, Moneda
-from apps.documentos.models import Documento, DocumentoDetalle
+from apps.documentos.models import Documento, DocumentoCaptura, DocumentoDetalle
+from apps.documentos.uploads import eliminar_archivo_captura_si_huerfano, prefijo_captura_tmp_empresa
 from apps.documentos import finanzas, reglas_tributarias
 from apps.documentos.reglas import (
     validar_cantidades_devolucion,
@@ -869,6 +870,54 @@ def _revisar_documento_impl(
     return doc
 
 
+def eliminar_borrador_documento(
+    documento: Documento,
+    *,
+    usuario_id: Optional[int] = None,
+    accion_auditoria: Optional[str] = None,
+) -> None:
+    """
+    Elimina un comprobante en estado BORRADOR sin serie asignada ni pagos.
+    Limpia incidencias pendientes de homologación del borrador y devuelve las capturas
+    vinculadas al estado PROCESADO para evitar registros huérfanos.
+    """
+    if documento.estado != 'BORRADOR':
+        raise ValidationError({'detail': 'Solo se pueden eliminar documentos en estado BORRADOR.'})
+    if documento.serie_comprobante_id:
+        raise ValidationError({'detail': 'El comprobante tiene número asignado por la serie: anúlelo en lugar de eliminarlo.'})
+    if documento.pagos.exists():
+        raise ValidationError({'detail': 'El comprobante tiene pagos registrados y no puede eliminarse.'})
+
+    from apps.kardex.models import Incidencia
+
+    Incidencia.objects.filter(
+        empresa_id=documento.empresa_id,
+        documento=documento,
+        tipo='PRODUCTO_SIN_HOMOLOGAR',
+        estado='PENDIENTE',
+    ).delete()
+    DocumentoCaptura.objects.filter(
+        empresa_id=documento.empresa_id,
+        documento=documento,
+    ).update(documento=None, estado_proceso='PROCESADO')
+
+    if accion_auditoria and usuario_id:
+        registrar_auditoria(
+            empresa_id=documento.empresa_id,
+            usuario_id=usuario_id,
+            accion=accion_auditoria,
+            entidad='DOCUMENTO',
+            registro_id=documento.id,
+            valor_anterior={
+                'clase': documento.clase,
+                'serie_numero': f'{documento.serie_normalizada}-{documento.numero_normalizado}',
+                'estado': documento.estado,
+            },
+            valor_nuevo=None,
+        )
+    documento.delete()
+
+
 def confirmar_documento_validacion(
     documento_id: int,
     empresa_id: int,
@@ -883,10 +932,24 @@ def confirmar_documento_validacion(
     """
     from apps.kardex.services import confirmar_documento_motor
     with _atomic_docs_o_lote(empresa_id):
-        return confirmar_documento_motor(
+        doc = confirmar_documento_motor(
             documento_id=documento_id, empresa_id=empresa_id, usuario_id=usuario_id,
             documento_precargado=documento,
         )
+        rutas_tmp = list(
+            DocumentoCaptura.objects.filter(
+                empresa_id=empresa_id,
+                documento_id=doc.id,
+                ruta_archivo__startswith=prefijo_captura_tmp_empresa(empresa_id),
+            ).values_list('ruta_archivo', flat=True)
+        )
+        if rutas_tmp:
+            transaction.on_commit(
+                lambda rutas=rutas_tmp, emp=empresa_id: [
+                    eliminar_archivo_captura_si_huerfano(r, emp) for r in rutas
+                ]
+            )
+        return doc
 
 
 def anular_documento(

@@ -28,7 +28,7 @@ from apps.documentos.captura_services import (
     generar_borrador_desde_captura,
     procesar_subida_captura,
 )
-from apps.documentos.models import CapturaCampo, DocumentoCaptura
+from apps.documentos.models import CapturaCampo, Documento, DocumentoCaptura, SerieComprobante
 from apps.empresas.models import Empresa, Establecimiento, Periodo
 from apps.inventario.models import Almacen, Producto
 from apps.usuarios.models import Usuario, UsuarioEmpresa
@@ -710,8 +710,46 @@ class OcrGeminiApiUploadIntegrationTests(TestCase):
         self.assertFalse(DocumentoCaptura.objects.filter(id=captura.id).exists())
         self.assertFalse(CapturaCampo.objects.filter(id=campo.id).exists())
 
-    def test_eliminar_captura_con_borrador_rechaza_400(self):
-        """Rechaza con 400 si la captura ya generó borrador o tiene documento asociado."""
+    def test_eliminar_captura_huerfana_y_rechazar_si_confirmado_o_con_serie(self):
+        """Permite descartar captura huérfana (documento=None) y rechaza 400 con CONFIRMADO o borrador con serie."""
+        huerfana = DocumentoCaptura.objects.create(
+            empresa=self.empresa,
+            subido_por=self.usuario,
+            ruta_archivo="uploads/imagen/prueba_huerfana.jpg",
+            tipo="IMAGEN",
+            hash_sha256="sha256_huerfana_test",
+            estado_proceso="BORRADOR_GENERADO",
+            documento=None,
+        )
+        resp_ok = self.client.delete(f"/api/documentos/capturas/{huerfana.id}/", **self.headers)
+        self.assertEqual(resp_ok.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(DocumentoCaptura.objects.filter(id=huerfana.id).exists())
+
+        serie = SerieComprobante.objects.create(
+            empresa=self.empresa,
+            establecimiento=self.establecimiento,
+            tipo_comprobante=self.tipo_comp,
+            serie="F001",
+            ultimo_correlativo=1,
+            activo=True,
+        )
+        doc_confirmado = Documento.objects.create(
+            empresa=self.empresa,
+            clase="COMPRA",
+            periodo=self.periodo,
+            ruc_emisor="20555000111",
+            tipo_comprobante=self.tipo_comp,
+            serie_normalizada="F001",
+            numero_normalizado="000001",
+            fecha_emision=datetime.date(2026, 3, 10),
+            moneda_codigo=self.moneda_pen,
+            estado="CONFIRMADO",
+            estado_revision="REVISADO",
+            serie_comprobante=serie,
+            subtotal=Decimal("100"),
+            igv=Decimal("18"),
+            total=Decimal("118"),
+        )
         captura = DocumentoCaptura.objects.create(
             empresa=self.empresa,
             subido_por=self.usuario,
@@ -719,10 +757,9 @@ class OcrGeminiApiUploadIntegrationTests(TestCase):
             tipo="IMAGEN",
             hash_sha256="sha256_bloqueada_test",
             estado_proceso="BORRADOR_GENERADO",
-            documento=None,
+            documento=doc_confirmado,
         )
 
         resp = self.client.delete(f"/api/documentos/capturas/{captura.id}/", **self.headers)
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("No se puede descartar", resp.data["detail"])
         self.assertTrue(DocumentoCaptura.objects.filter(id=captura.id).exists())

@@ -20,6 +20,7 @@ from apps.documentos.views import (
     DocumentoCapturaSubirLoteXmlView,
     DocumentoCapturaListView,
     DocumentoCapturaDetailView,
+    DocumentoCapturaArchivoView,
     CapturaCampoCorregirView,
     DocumentoCapturaGenerarBorradorView,
     SerieComprobanteListCreateView,
@@ -59,6 +60,7 @@ urlpatterns = [
     path('importacion/trabajos/<int:pk>/', ImportacionTrabajoDetailView.as_view(), name='importacion-trabajo-detail'),
     path('capturas/subir-lote-xml/', DocumentoCapturaSubirLoteXmlView.as_view(), name='documento-captura-subir-lote-xml'),
     path('capturas/<int:pk>/', DocumentoCapturaDetailView.as_view(), name='documento-captura-detail'),
+    path('capturas/<int:pk>/archivo/', DocumentoCapturaArchivoView.as_view(), name='documento-captura-archivo'),
     path('capturas/<int:pk>/corregir-campo/', CapturaCampoCorregirView.as_view(), name='captura-campo-corregir'),
     path('capturas/<int:pk>/generar-borrador/', DocumentoCapturaGenerarBorradorView.as_view(), name='documento-captura-generar-borrador'),
     # Bloque 16

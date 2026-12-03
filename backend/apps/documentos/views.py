@@ -1,7 +1,9 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count, Prefetch, Q
+from django.http import FileResponse, Http404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 from rest_framework import generics, status
@@ -29,6 +31,14 @@ from apps.documentos.services import (
     revisar_documento,
     confirmar_documento_validacion,
     anular_documento,
+    eliminar_borrador_documento,
+)
+from apps.documentos.uploads import (
+    MIME_RESPUESTA_CAPTURA,
+    eliminar_archivo_captura_si_huerfano,
+    limpiar_capturas_tmp_periodico,
+    nombre_seguro,
+    resolver_ruta_captura_tmp,
 )
 from apps.documentos.captura_services import (
     procesar_subida_captura,
@@ -176,12 +186,8 @@ class DocumentoDetailView(generics.RetrieveDestroyAPIView):
         )
 
     def perform_destroy(self, instance):
-        if instance.estado != 'BORRADOR':
-            raise ValidationError({'detail': 'Solo se pueden eliminar documentos en estado BORRADOR.'})
-        if instance.serie_comprobante_id:
-            # Bloque 16: el número ya se asignó de la serie; eliminarlo dejaría un hueco.
-            raise ValidationError({'detail': 'El comprobante tiene número asignado por la serie: anúlelo en lugar de eliminarlo.'})
-        instance.delete()
+        with transaction.atomic():
+            eliminar_borrador_documento(instance)
 
 
 class DocumentoRevisarView(APIView):
@@ -285,6 +291,7 @@ class DocumentoCapturaSubirView(APIView):
             texto_ocr=texto_ocr,
             nombre_archivo=serializer.validated_data['nombre_seguro'],
         )
+        limpiar_capturas_tmp_periodico(dias=30)
 
         data = DocumentoCapturaDetailSerializer(captura).data
         data['fue_creado_nuevo'] = fue_creado
@@ -569,7 +576,7 @@ class DocumentoCapturaListView(generics.ListAPIView):
         empresa_id = getattr(self.request, 'empresa_id', None)
         if not empresa_id:
             return DocumentoCaptura.objects.none()
-        qs = DocumentoCaptura.objects.filter(empresa_id=empresa_id).select_related('subido_por').prefetch_related('campos')
+        qs = DocumentoCaptura.objects.filter(empresa_id=empresa_id).select_related('subido_por', 'documento').prefetch_related('campos')
         tipo = self.request.query_params.get('tipo')
         if tipo:
             qs = qs.filter(tipo=tipo.upper())
@@ -582,7 +589,7 @@ class DocumentoCapturaListView(generics.ListAPIView):
 class DocumentoCapturaDetailView(generics.RetrieveDestroyAPIView):
     """
     Detalle completo de una captura con todos sus campos extraídos.
-    DELETE: Descarta una captura de prueba o errónea que aún no tenga comprobante generado.
+    DELETE: Descarta una captura pendiente o ligada a un borrador sin serie asignada.
     """
     permission_classes = [TieneEmpresaActiva]
     serializer_class = DocumentoCapturaDetailSerializer
@@ -594,14 +601,53 @@ class DocumentoCapturaDetailView(generics.RetrieveDestroyAPIView):
         return DocumentoCaptura.objects.filter(empresa_id=empresa_id).select_related('subido_por', 'documento').prefetch_related('campos')
 
     def delete(self, request, *args, **kwargs):
-        captura = self.get_object()
-        if captura.documento_id is not None or captura.estado_proceso == 'BORRADOR_GENERADO':
-            return Response(
-                {"detail": "No se puede descartar una captura que ya generó un comprobante en borrador o confirmado."},
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic():
+            captura = (
+                DocumentoCaptura.objects.select_for_update()
+                .filter(pk=kwargs.get('pk'), empresa_id=request.empresa_id)
+                .first()
             )
-        captura.delete()
+            if captura is None:
+                raise Http404('Captura no encontrada.')
+
+            if captura.documento_id is not None:
+                doc = Documento.objects.select_for_update().filter(
+                    pk=captura.documento_id,
+                    empresa_id=request.empresa_id,
+                ).first()
+                if doc is not None:
+                    eliminar_borrador_documento(
+                        doc,
+                        usuario_id=request.user.id,
+                        accion_auditoria='ELIMINAR_BORRADOR_DESDE_CAPTURA',
+                    )
+
+            ruta_previa = captura.ruta_archivo
+            empresa_id = request.empresa_id
+            captura.delete()
+            transaction.on_commit(
+                lambda r=ruta_previa, emp=empresa_id: eliminar_archivo_captura_si_huerfano(r, emp)
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DocumentoCapturaArchivoView(APIView):
+    """GET /api/documentos/capturas/<id>/archivo/ — binario temporal autenticado de la captura."""
+    permission_classes = [TieneEmpresaActiva]
+
+    def get(self, request, pk):
+        captura = DocumentoCaptura.objects.filter(pk=pk, empresa_id=request.empresa_id).first()
+        if captura is None or captura.tipo == 'XML':
+            raise Http404('Archivo de captura no disponible.')
+
+        ruta_abs = resolver_ruta_captura_tmp(captura.ruta_archivo, request.empresa_id)
+        ext = ruta_abs.suffix.lower()
+        content_type = MIME_RESPUESTA_CAPTURA.get(ext, 'application/octet-stream')
+        resp = FileResponse(open(ruta_abs, 'rb'), content_type=content_type)
+        resp['Content-Disposition'] = f'inline; filename="{nombre_seguro(ruta_abs.name)}"'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        resp['Cache-Control'] = 'private, no-store'
+        return resp
 
 
 class CapturaCampoCorregirView(APIView):

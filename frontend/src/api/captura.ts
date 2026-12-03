@@ -20,6 +20,7 @@ export interface DocumentoCaptura {
   hash_sha256: string;
   estado_proceso: string;
   documento_id: number | null;
+  documento_estado?: 'BORRADOR' | 'CONFIRMADO' | 'ANULADO' | null;
   documento_serie_numero?: string | null;
   subido_por: number | null;
   subido_por_username: string | null;
@@ -155,10 +156,20 @@ export const obtenerCapturaDetalle = async (id: number): Promise<DocumentoCaptur
 };
 
 /**
- * Descarta / elimina una captura de prueba o errónea (solo si no tiene comprobante generado).
+ * Descarta / elimina una captura pendiente o ligada a un comprobante en estado BORRADOR.
  */
 export const eliminarCaptura = async (id: number): Promise<void> => {
   await apiClient.delete(`/documentos/capturas/${id}/`);
+};
+
+/**
+ * Descarga el binario temporal de la captura autenticada para renderizado en visor.
+ */
+export const obtenerArchivoCaptura = async (id: number): Promise<Blob> => {
+  const response = await apiClient.get<Blob>(`/documentos/capturas/${id}/archivo/`, {
+    responseType: 'blob',
+  });
+  return response.data;
 };
 
 /**
