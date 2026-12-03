@@ -81,6 +81,7 @@ const ICONOS: Record<IconoNav, LucideIcon> = {
   empresas: Building2,
   periodos: CalendarRange,
   catalogos: Globe,
+  usuarios: Users,
   productos: Package,
   almacenes: Warehouse,
   terceros: Users,
@@ -106,13 +107,13 @@ const ICONOS: Record<IconoNav, LucideIcon> = {
 const ICONOS_SECCION: Record<string, LucideIcon> = {
   INICIO: LayoutDashboard,
   CONFIGURACIÓN: SlidersHorizontal,
-  MAESTROS: Database,
-  'INVENTARIO INICIAL': Layers,
+  'DATOS BASE': Database,
+  INVENTARIO: Layers,
   OPERACIONES: ArrowLeftRight,
   FINANZAS: Banknote,
-  KARDEX: BookOpenCheck,
-  'CIERRE Y REPORTES': FileCheck2,
-  SEGURIDAD: ShieldCheck,
+  'KARDEX Y COSTOS': BookOpenCheck,
+  'CIERRES Y REPORTES': FileCheck2,
+  AUDITORÍA: ShieldCheck,
 }
 
 interface NavSectionGroupProps {
@@ -121,6 +122,7 @@ interface NavSectionGroupProps {
   onItemClick: () => void
   currentPath: string
   themingTokens: TokensTemaSidebar | null
+  esAdminGlobal: boolean
 }
 
 const NavSectionGroup: React.FC<NavSectionGroupProps> = ({
@@ -129,8 +131,13 @@ const NavSectionGroup: React.FC<NavSectionGroupProps> = ({
   onItemClick,
   currentPath,
   themingTokens,
+  esAdminGlobal,
 }) => {
-  const tieneActivo = section.items.some(
+  const itemsVisibles = React.useMemo(
+    () => section.items.filter((item) => !item.soloAdminGlobal || esAdminGlobal),
+    [section.items, esAdminGlobal]
+  )
+  const tieneActivo = itemsVisibles.some(
     (item) => currentPath === item.path || (item.path !== '/' && currentPath.startsWith(item.path))
   )
   // Acordeón Inteligente: la sección que contiene la ruta actual nace expandida; las demás nacen compactas.
@@ -145,13 +152,15 @@ const NavSectionGroup: React.FC<NavSectionGroupProps> = ({
     }
   }, [tieneActivo])
 
+  if (itemsVisibles.length === 0) return null
+
   if (compacto) {
     return (
       <SidebarGroup key={section.title} className="py-1">
         <SidebarSeparator />
         <SidebarGroupContent>
           <SidebarMenu className="gap-1">
-            {section.items.map((item) => {
+            {itemsVisibles.map((item) => {
               const ItemIcon = ICONOS[item.icono]
               return (
                 <SidebarMenuItem key={item.path}>
@@ -285,13 +294,14 @@ const NavSectionGroup: React.FC<NavSectionGroupProps> = ({
 
             <SidebarGroupContent>
               <SidebarMenu className="gap-0.5">
-                {section.items.map((item) => {
+                {itemsVisibles.map((item) => {
                   const ItemIcon = ICONOS[item.icono]
                   return (
                     <SidebarMenuItem key={item.path}>
                       <NavLink
                         to={item.path}
                         onClick={onItemClick}
+                        title={item.label}
                         style={({ isActive }) =>
                           isActive && themingTokens
                             ? {
@@ -456,12 +466,9 @@ export const MainLayout: React.FC = () => {
 
   // Sección y opción activas para el encabezado
   const getActiveInfo = () => {
-    if (location.pathname === '/usuarios') {
-      return { section: 'CONFIGURACIÓN', item: 'Usuarios y Accesos', Icon: Users }
-    }
     const activo = itemActivo(location.pathname)
     if (activo) return { section: activo.seccion.title, item: activo.item.label, Icon: ICONOS[activo.item.icono] }
-    return { section: 'INICIO', item: 'Dashboard', Icon: LayoutDashboard }
+    return { section: 'INICIO', item: 'Resumen General', Icon: LayoutDashboard }
   }
 
   const activeInfo = getActiveInfo()
@@ -581,30 +588,9 @@ export const MainLayout: React.FC = () => {
               onItemClick={() => setMenuMovilAbierto(false)}
               currentPath={location.pathname}
               themingTokens={themingTokens}
+              esAdminGlobal={esAdminGlobal}
             />
           ))}
-
-          {esAdminGlobal && (
-            <div className="pt-2 px-2">
-              <NavLink
-                to="/usuarios"
-                onClick={() => setMenuMovilAbierto(false)}
-                title="Gestión de Usuarios del Estudio"
-                className={({ isActive }) =>
-                  `flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
-                    isActive
-                      ? 'bg-indigo-50 text-indigo-700 shadow-2xs'
-                      : themingTokens
-                      ? 'text-[var(--tenant-sidebar-text)] hover:bg-white/10'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`
-                }
-              >
-                <Users className="h-4 w-4 shrink-0 text-indigo-600" strokeWidth={1.75} />
-                {!compacto && <span>Usuarios y Accesos</span>}
-              </NavLink>
-            </div>
-          )}
         </SidebarContent>
 
         {/* Sidebar Footer: Cápsula Unificada de Usuario + Logout */}

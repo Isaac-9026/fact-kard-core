@@ -80,7 +80,7 @@ type TabId = TabMaestros
 const TITULOS_VISTA: Record<TabId, { titulo: string; descripcion: string }> = {
   productos: { titulo: 'Productos y Unidades', descripcion: 'Catálogo de existencias y conversiones de unidades' },
   almacenes: { titulo: 'Almacenes', descripcion: 'Almacenes por establecimiento' },
-  terceros: { titulo: 'Terceros', descripcion: 'Clientes y proveedores' },
+  terceros: { titulo: 'Clientes y Proveedores', descripcion: 'Directorio de clientes y proveedores' },
 }
 
 const PRODUCTO_INICIAL = {

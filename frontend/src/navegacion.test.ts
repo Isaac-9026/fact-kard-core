@@ -37,15 +37,15 @@ test('menú con las secciones y opciones en el orden del flujo', () => {
   assert.deepEqual(
     NAV_SECCIONES.map((s) => [s.title, s.items.map((i) => i.label)]),
     [
-      ['INICIO', ['Dashboard']],
-      ['CONFIGURACIÓN', ['Empresas y Anexos', 'Períodos e IGV', 'Catálogos y TC SBS']],
-      ['MAESTROS', ['Productos y Unidades', 'Almacenes', 'Terceros']],
-      ['INVENTARIO INICIAL', ['Saldo Inicial', 'Inventario']],
-      ['OPERACIONES', ['Comprobantes', 'Notas de Crédito / Débito', 'Transferencias', 'Captura XML / OCR']],
-      ['FINANZAS', ['Cuentas por cobrar', 'Cuentas por pagar']],
-      ['KARDEX', ['Kardex Valorizado', 'Incidencias y Recálculo', 'Costo de Venta']],
-      ['CIERRE Y REPORTES', ['Cierres y Snapshots', 'Formato 13.1', 'Registro de ventas y compras']],
-      ['SEGURIDAD', ['Auditoría Inmutable']],
+      ['INICIO', ['Resumen General']],
+      ['CONFIGURACIÓN', ['Empresas y Locales', 'Períodos e IGV', 'SUNAT y Tipo de Cambio', 'Usuarios y Accesos']],
+      ['DATOS BASE', ['Productos y Unidades', 'Almacenes', 'Clientes y Proveedores']],
+      ['INVENTARIO', ['Saldos Iniciales y Ajustes', 'Stock Actual', 'Transferencias']],
+      ['OPERACIONES', ['Comprobantes', 'Notas de Crédito y Débito', 'Importación XML / PDF']],
+      ['FINANZAS', ['Cuentas por Cobrar', 'Cuentas por Pagar']],
+      ['KARDEX Y COSTOS', ['Kardex Valorizado', 'Incidencias y Recálculo', 'Costo de Ventas']],
+      ['CIERRES Y REPORTES', ['Cierre de Período', 'Formato 13.1 (SUNAT)', 'Registro de Compras y Ventas']],
+      ['AUDITORÍA', ['Registro de Auditoría']],
     ],
   );
 });
@@ -57,10 +57,14 @@ test('cada opción del menú tiene ruta, sin duplicados, y resalta la opción ac
   assert.equal(itemActivo('/comprobantes')?.item.label, 'Comprobantes');
   assert.equal(itemActivo('/comprobantes')?.seccion.title, 'OPERACIONES'); // breadcrumb OPERACIONES > Comprobantes
   assert.equal(itemActivo('/notas')?.seccion.title, 'OPERACIONES');
-  assert.equal(itemActivo('/inventario')?.seccion.title, 'INVENTARIO INICIAL');
+  assert.equal(itemActivo('/inventario')?.seccion.title, 'INVENTARIO');
+  assert.equal(itemActivo('/transferencias')?.seccion.title, 'INVENTARIO');
   assert.equal(itemActivo('/cuentas-por-cobrar')?.seccion.title, 'FINANZAS'); // Bloque 16
-  assert.equal(itemActivo('/cuentas-por-pagar')?.item.label, 'Cuentas por pagar');
-  assert.equal(itemActivo('/costo-venta')?.seccion.title, 'KARDEX');
+  assert.equal(itemActivo('/cuentas-por-pagar')?.item.label, 'Cuentas por Pagar');
+  assert.equal(itemActivo('/costo-venta')?.seccion.title, 'KARDEX Y COSTOS');
+  assert.equal(itemActivo('/auditoria')?.seccion.title, 'AUDITORÍA');
+  assert.equal(itemActivo('/usuarios')?.seccion.title, 'CONFIGURACIÓN');
+  assert.equal(itemActivo('/usuarios')?.item.soloAdminGlobal, true);
   assert.equal(itemActivo('/no-existe'), null);
   // Coincidencia exacta o por segmento.
   assert.equal(itemActivo('/comprobantesx'), null);

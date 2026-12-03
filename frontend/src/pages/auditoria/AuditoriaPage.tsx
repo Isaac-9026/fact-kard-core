@@ -142,7 +142,7 @@ export const AuditoriaPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Registro de Auditoría Inmutable"
+        title="Registro de Auditoría"
         description={`Bitácora legal de trazabilidad y eventos operacionales para ${
           empresaActiva ? `${empresaActiva.razon_social} (RUC ${empresaActiva.ruc})` : 'la empresa seleccionada'
         }.`}

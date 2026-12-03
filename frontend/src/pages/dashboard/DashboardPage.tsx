@@ -120,7 +120,7 @@ export const DashboardPage: React.FC = () => {
   const listos = pasos.filter((p) => p.listo).length;
   const accesos: { texto: string; ruta: string; icono: React.ReactNode }[] = [
     { texto: 'Comprobantes', ruta: '/comprobantes', icono: <Receipt className="h-3.5 w-3.5" /> },
-    { texto: 'Captura XML/OCR', ruta: '/captura-homologacion', icono: <ScanText className="h-3.5 w-3.5" /> },
+    { texto: 'Importación XML / PDF', ruta: '/captura-homologacion', icono: <ScanText className="h-3.5 w-3.5" /> },
     { texto: 'Kardex', ruta: '/kardex', icono: <BookOpenCheck className="h-3.5 w-3.5" /> },
     { texto: `Incidencias (${datos.incidenciasPendientes ?? 0})`, ruta: '/incidencias', icono: <AlertTriangle className="h-3.5 w-3.5" /> },
     { texto: 'Cierres', ruta: '/cierres', icono: <Lock className="h-3.5 w-3.5" /> },

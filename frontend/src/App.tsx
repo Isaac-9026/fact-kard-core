@@ -84,33 +84,33 @@ export const App: React.FC = () => {
               <Route path="empresas" element={<EmpresasPage />} />
               <Route path="periodos" element={diferido(PeriodosPage)} />
               <Route path="catalogos" element={diferido(CatalogosPage)} />
-              {/* MAESTROS */}
+              <Route path="usuarios" element={diferido(UsuariosPage)} />
+              {/* DATOS BASE */}
               <Route path="productos" element={vistaMaestro('productos')} />
               <Route path="almacenes" element={vistaMaestro('almacenes')} />
               <Route path="terceros" element={vistaMaestro('terceros')} />
-              {/* INVENTARIO INICIAL */}
+              {/* INVENTARIO */}
               <Route path="saldo-inicial" element={diferido(OperacionesInternasPage)} />
               <Route path="inventario" element={diferido(StockActualPage)} />
+              <Route path="transferencias" element={diferido(TransferenciasPage)} />
               {/* OPERACIONES */}
               <Route path="comprobantes" element={vistaDocumentos('COMPROBANTES')} />
               <Route path="comprobantes/importar" element={diferido(ImportacionExcelPage)} />
               <Route path="notas" element={vistaDocumentos('NOTAS')} />
-              <Route path="transferencias" element={diferido(TransferenciasPage)} />
               <Route path="captura-homologacion" element={diferido(CapturaHomologacionPage)} />
-              {/* KARDEX */}
+              {/* FINANZAS */}
               <Route path="cuentas-por-cobrar" element={vistaCuentas('cobrar')} />
               <Route path="cuentas-por-pagar" element={vistaCuentas('pagar')} />
-
+              {/* KARDEX Y COSTOS */}
               <Route path="kardex" element={diferido(KardexPage)} />
               <Route path="incidencias" element={diferido(IncidenciasPage)} />
               <Route path="costo-venta" element={diferido(CostoVentaPage)} />
-              {/* CIERRE Y REPORTES */}
+              {/* CIERRES Y REPORTES */}
               <Route path="cierres" element={diferido(CierresPage)} />
               <Route path="formato-13-1" element={diferido(Formato131Page)} />
               <Route path="registro-ventas-compras" element={diferido(RegistroComercialPage)} />
-              {/* SEGURIDAD */}
+              {/* AUDITORÍA */}
               <Route path="auditoria" element={diferido(AuditoriaPage)} />
-              <Route path="usuarios" element={diferido(UsuariosPage)} />
               {/* Rutas anteriores (enlaces guardados) */}
               {Object.entries(RUTAS_ANTERIORES).map(([desde, hacia]) => (
                 <Route key={desde} path={desde.slice(1)} element={<RedireccionAnterior hacia={hacia} />} />

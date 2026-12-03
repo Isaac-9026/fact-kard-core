@@ -1,6 +1,6 @@
 /**
- * Navegación por flujo del sistema: configuración → maestros → inventario inicial →
- * operaciones → Kardex → cierre y reportes → seguridad.
+ * Navegación por flujo del sistema: configuración → datos base → inventario →
+ * operaciones → finanzas → Kardex y costos → cierres y reportes → auditoría.
  *
  * Archivo sin JSX ni dependencias de React para poder probarlo con `node --test`.
  * El menú (MainLayout) y las rutas (App) se construyen a partir de estas constantes.
@@ -11,7 +11,7 @@ export const RUTA_LOGIN = '/login';
 
 /** Clave del icono; MainLayout la traduce a un icono de lucide-react. */
 export type IconoNav =
-  | 'dashboard' | 'empresas' | 'periodos' | 'catalogos'
+  | 'dashboard' | 'empresas' | 'periodos' | 'catalogos' | 'usuarios'
   | 'productos' | 'almacenes' | 'terceros'
   | 'saldoInicial' | 'inventario'
   | 'compras' | 'ventas' | 'comprobantes' | 'notas' | 'transferencias' | 'captura'
@@ -24,6 +24,7 @@ export interface ItemNav {
   path: string;
   label: string;
   icono: IconoNav;
+  soloAdminGlobal?: boolean;
 }
 
 export interface SeccionNav {
@@ -34,29 +35,31 @@ export interface SeccionNav {
 export const NAV_SECCIONES: SeccionNav[] = [
   {
     title: 'INICIO',
-    items: [{ path: '/dashboard', label: 'Dashboard', icono: 'dashboard' }],
+    items: [{ path: '/dashboard', label: 'Resumen General', icono: 'dashboard' }],
   },
   {
     title: 'CONFIGURACIÓN',
     items: [
-      { path: '/empresas', label: 'Empresas y Anexos', icono: 'empresas' },
+      { path: '/empresas', label: 'Empresas y Locales', icono: 'empresas' },
       { path: '/periodos', label: 'Períodos e IGV', icono: 'periodos' },
-      { path: '/catalogos', label: 'Catálogos y TC SBS', icono: 'catalogos' },
+      { path: '/catalogos', label: 'SUNAT y Tipo de Cambio', icono: 'catalogos' },
+      { path: '/usuarios', label: 'Usuarios y Accesos', icono: 'usuarios', soloAdminGlobal: true },
     ],
   },
   {
-    title: 'MAESTROS',
+    title: 'DATOS BASE',
     items: [
       { path: '/productos', label: 'Productos y Unidades', icono: 'productos' },
       { path: '/almacenes', label: 'Almacenes', icono: 'almacenes' },
-      { path: '/terceros', label: 'Terceros', icono: 'terceros' },
+      { path: '/terceros', label: 'Clientes y Proveedores', icono: 'terceros' },
     ],
   },
   {
-    title: 'INVENTARIO INICIAL',
+    title: 'INVENTARIO',
     items: [
-      { path: '/saldo-inicial', label: 'Saldo Inicial', icono: 'saldoInicial' },
-      { path: '/inventario', label: 'Inventario', icono: 'inventario' },
+      { path: '/saldo-inicial', label: 'Saldos Iniciales y Ajustes', icono: 'saldoInicial' },
+      { path: '/inventario', label: 'Stock Actual', icono: 'inventario' },
+      { path: '/transferencias', label: 'Transferencias', icono: 'transferencias' },
     ],
   },
   {
@@ -64,38 +67,37 @@ export const NAV_SECCIONES: SeccionNav[] = [
     items: [
       // Bloque 13: Compras y Ventas son pestañas de Comprobantes (ya no opciones del menú).
       { path: '/comprobantes', label: 'Comprobantes', icono: 'comprobantes' },
-      { path: '/notas', label: 'Notas de Crédito / Débito', icono: 'notas' },
-      { path: '/transferencias', label: 'Transferencias', icono: 'transferencias' },
-      { path: '/captura-homologacion', label: 'Captura XML / OCR', icono: 'captura' },
+      { path: '/notas', label: 'Notas de Crédito y Débito', icono: 'notas' },
+      { path: '/captura-homologacion', label: 'Importación XML / PDF', icono: 'captura' },
     ],
   },
   {
     // Bloque 16: flujo financiero (saldos calculados desde comprobantes y pagos).
     title: 'FINANZAS',
     items: [
-      { path: '/cuentas-por-cobrar', label: 'Cuentas por cobrar', icono: 'cuentasCobrar' },
-      { path: '/cuentas-por-pagar', label: 'Cuentas por pagar', icono: 'cuentasPagar' },
+      { path: '/cuentas-por-cobrar', label: 'Cuentas por Cobrar', icono: 'cuentasCobrar' },
+      { path: '/cuentas-por-pagar', label: 'Cuentas por Pagar', icono: 'cuentasPagar' },
     ],
   },
   {
-    title: 'KARDEX',
+    title: 'KARDEX Y COSTOS',
     items: [
       { path: '/kardex', label: 'Kardex Valorizado', icono: 'kardex' },
       { path: '/incidencias', label: 'Incidencias y Recálculo', icono: 'incidencias' },
-      { path: '/costo-venta', label: 'Costo de Venta', icono: 'costoVenta' },
+      { path: '/costo-venta', label: 'Costo de Ventas', icono: 'costoVenta' },
     ],
   },
   {
-    title: 'CIERRE Y REPORTES',
+    title: 'CIERRES Y REPORTES',
     items: [
-      { path: '/cierres', label: 'Cierres y Snapshots', icono: 'cierres' },
-      { path: '/formato-13-1', label: 'Formato 13.1', icono: 'formato131' },
-      { path: '/registro-ventas-compras', label: 'Registro de ventas y compras', icono: 'registroComercial' },
+      { path: '/cierres', label: 'Cierre de Período', icono: 'cierres' },
+      { path: '/formato-13-1', label: 'Formato 13.1 (SUNAT)', icono: 'formato131' },
+      { path: '/registro-ventas-compras', label: 'Registro de Compras y Ventas', icono: 'registroComercial' },
     ],
   },
   {
-    title: 'SEGURIDAD',
-    items: [{ path: '/auditoria', label: 'Auditoría Inmutable', icono: 'auditoria' }],
+    title: 'AUDITORÍA',
+    items: [{ path: '/auditoria', label: 'Registro de Auditoría', icono: 'auditoria' }],
   },
 ];
 
