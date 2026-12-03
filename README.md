@@ -1,6 +1,6 @@
 # Fact-Kard Core
 
-Sistema ERP de Gestion Comercial, Control de Inventarios y Motor de Kardex Valorizado Multiempresa (Costo Promedio Ponderado - Formato 13.1 SUNAT).
+Sistema ERP de Gestion Comercial, Control de Inventarios y Motor de Kardex Valorizado Multiempresa (Costo Promedio Ponderado - Formato 13.1 SUNAT)..
 
 Fact-Kard Core es una plataforma integral de codigo abierto orientada a resolver las necesidades de trazabilidad de existencias, gestion de comprobantes comerciales y cumplimiento tributario-contable bajo normativa peruana (Resolucion de Superintendencia N° 234-2006/SUNAT y normas conexas).
 
