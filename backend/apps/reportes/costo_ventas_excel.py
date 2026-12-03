@@ -11,7 +11,6 @@ FUENTE = 'Segoe UI'
 AZUL = '17365D'
 AZUL_CLARO = 'D9EAF7'
 VERDE = 'E2F0D9'
-AMARILLO = 'FFF2CC'
 BORDE = Border(*(Side(style='thin', color='A6A6A6'),) * 4)
 FMT_CANT = '#,##0.00######'
 FMT_MONTO = '#,##0.00'
@@ -28,8 +27,7 @@ ETIQUETAS_DESGLOSE = {
 GRUPOS = (('Saldo inicial', 'saldo_inicial'), ('+ Compras', 'compras'), ('Subtotal', 'disponible'),
           ('− Saldo final (Kardex)', 'saldo_final'), ('= Salidas del inventario', 'salidas'),
           ('− Salidas que no son ventas', 'no_atribuibles'), ('= Costo de venta', 'costo_venta'))
-NOTA_METODO = ('Resultado principal según el Kardex (promedio móvil): cuadra con el inventario valorizado. '
-               'El promedio ponderado se muestra solo como comparación, con su diferencia (promedio − Kardex).')
+NOTA_METODO = 'Resultado según el Kardex (promedio móvil): cuadra con el inventario valorizado.'
 
 
 def _es_cero(valor):
@@ -58,7 +56,7 @@ def _titulo(hoja, texto):
 
 
 def _nota(hoja, fila, texto):
-    celda = _celda(hoja, fila, 1, texto, relleno=AMARILLO, borde=False)
+    celda = _celda(hoja, fila, 1, texto, borde=False)
     celda.font = Font(name=FUENTE, size=10, italic=True)
     return fila + 1
 
@@ -69,17 +67,17 @@ def escribir_hoja_por_mes(hoja, reportes, *, razon_social, ruc, notas=()):
     hoja['A3'] = 'Importes en soles (PEN), calculados con precisión completa y mostrados en céntimos.'
     fila = 4
     metodo = ('Costo de venta = Saldo inicial + Compras − Saldo final según el Kardex − Salidas que no son ventas. '
-              'Cada mes parte de su saldo inicial según el Kardex y el total del año es la suma de los meses. '
-              'Las columnas amarillas comparan con el promedio ponderado de cada mes (diferencia = promedio − Kardex).')
+              'Cada mes parte de su saldo inicial según el Kardex y el total del año es la suma de los meses.')
     for nota in (metodo, *notas, 'Para ver el detalle por producto, elija un período en el Kardex Valorizado.'):
         fila = _nota(hoja, fila, nota)
     fila += 1
     columnas = (('Período', None), ('Saldo inicial', 'saldo_inicial'), ('+ Compras', 'compras'),
-                ('− Saldo final (Kardex)', 'saldo_final'), ('− Salidas que no son ventas', 'no_atribuibles'),
-                ('= Costo de venta (Kardex)', 'costo_venta'), ('Comparación: promedio mensual', 'costo_venta_promedio'),
-                ('Diferencia (promedio − Kardex)', 'diferencia_metodo'))
+                ('− Saldo final', 'saldo_final'), ('− Salidas que no son ventas', 'no_atribuibles'),
+                ('= Costo de venta', 'costo_venta'))
     for col, (texto, _) in enumerate(columnas, start=1):
-        _celda(hoja, fila, col, texto, negrita=True, relleno=AMARILLO if col > 6 else AZUL_CLARO)
+        celda = _celda(hoja, fila, col, texto, negrita=True, relleno=AZUL_CLARO)
+        celda.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    hoja.row_dimensions[fila].height = 30
     fila += 1
     meses, total = resumen_mensual(reportes)
     for mes in meses:
@@ -90,12 +88,12 @@ def escribir_hoja_por_mes(hoja, reportes, *, razon_social, ruc, notas=()):
     _celda(hoja, fila, 1, 'TOTAL', negrita=True, relleno=AZUL_CLARO)
     for col, (_, clave) in enumerate(columnas[1:], start=2):
         valor = total.get(clave) if clave not in ('saldo_inicial', 'saldo_final') else None
-        _celda(hoja, fila, col, valor, FMT_MONTO, negrita=True, relleno=AMARILLO if col > 6 else AZUL_CLARO)
+        _celda(hoja, fila, col, valor, FMT_MONTO, negrita=True, relleno=AZUL_CLARO)
     if not reportes:
         _nota(hoja, fila + 2, 'No hay movimientos de inventario registrados.')
-    hoja.column_dimensions['A'].width = 14
+    hoja.column_dimensions['A'].width = 12
     for col in range(2, len(columnas) + 1):
-        hoja.column_dimensions[get_column_letter(col)].width = 18 if col <= 6 else 22
+        hoja.column_dimensions[get_column_letter(col)].width = 20
 
 
 def escribir_hoja_costo_venta(hoja, reporte, notas=()):
@@ -144,16 +142,6 @@ def escribir_hoja_costo_venta(hoja, reporte, notas=()):
     _celda(hoja, fila, 1, 'Diferencia (debe ser 0)', negrita=True)
     _celda(hoja, fila, 2, _num(t['diferencia']), FMT_MONTO, negrita=True)
     fila += 2
-    _celda(hoja, fila, 1, f"Comparación: {reporte['metodo_comparacion']}", negrita=True, relleno=AMARILLO)
-    _celda(hoja, fila, 2, None, relleno=AMARILLO)
-    fila += 1
-    for etiqueta, valor in (('Saldo final al P.U. promedio', t['comparacion']['saldo_final']['valor']),
-                            ('Costo de venta con promedio', t['comparacion']['costo_venta']['valor']),
-                            ('Diferencia (promedio − Kardex)', t['diferencia_metodo'])):
-        _celda(hoja, fila, 1, etiqueta)
-        _celda(hoja, fila, 2, _num(valor), FMT_MONTO)
-        fila += 1
-    fila += 2
 
     conciliacion = [k for k in CLAVES_CONCILIACION if not _es_cero(t['conciliacion'][k])]
     detalle = [*CLAVES_VENTA, *conciliacion]
@@ -171,11 +159,6 @@ def escribir_hoja_costo_venta(hoja, reporte, notas=()):
         for i, sub in enumerate(('Unid.', 'P.U.', 'Total')):
             _celda(hoja, fila + 1, col + i, sub, negrita=True, relleno=AZUL_CLARO)
         col += 3
-    hoja.merge_cells(start_row=fila, start_column=col, end_row=fila, end_column=col + 2)
-    _celda(hoja, fila, col, 'Comparación: promedio', negrita=True, relleno=AMARILLO)
-    for i, sub in enumerate(('P.U. promedio', 'Costo de venta', 'Diferencia')):
-        _celda(hoja, fila + 1, col + i, sub, negrita=True, relleno=AMARILLO)
-    col += 3
     hoja.merge_cells(start_row=fila, start_column=col, end_row=fila, end_column=col + len(detalle) - 1)
     _celda(hoja, fila, col, 'Detalle de salidas según Kardex (S/)', negrita=True, relleno=VERDE)
     for i, k in enumerate(detalle):
@@ -194,10 +177,6 @@ def escribir_hoja_costo_venta(hoja, reporte, notas=()):
             _celda(hoja, fila, col + 1, _num(bloque['costo_unitario']), FMT_CANT)
             _celda(hoja, fila, col + 2, _num(bloque['valor']), FMT_MONTO, negrita=clave == 'costo_venta')
             col += 3
-        _celda(hoja, fila, col, _num(p['comparacion']['costo_unitario']), FMT_CANT)
-        _celda(hoja, fila, col + 1, _num(p['comparacion']['costo_venta']['valor']), FMT_MONTO)
-        _celda(hoja, fila, col + 2, _num(p['diferencia_metodo']), FMT_MONTO)
-        col += 3
         for i, k in enumerate(detalle):
             bloque = p['desglose'][k] if k in CLAVES_VENTA else p['conciliacion'][k]
             _celda(hoja, fila, col + i, _num(bloque['valor']), FMT_MONTO)
@@ -211,10 +190,6 @@ def escribir_hoja_costo_venta(hoja, reporte, notas=()):
         _celda(hoja, fila, col + 1, None, relleno=AZUL_CLARO)
         _celda(hoja, fila, col + 2, _num(t[clave]['valor']), FMT_MONTO, negrita=True, relleno=AZUL_CLARO)
         col += 3
-    _celda(hoja, fila, col, None, relleno=AMARILLO)
-    _celda(hoja, fila, col + 1, _num(t['comparacion']['costo_venta']['valor']), FMT_MONTO, negrita=True, relleno=AMARILLO)
-    _celda(hoja, fila, col + 2, _num(t['diferencia_metodo']), FMT_MONTO, negrita=True, relleno=AMARILLO)
-    col += 3
     for i, k in enumerate(detalle):
         valor = t['desglose'][k] if k in CLAVES_VENTA else t['conciliacion'][k]
         _celda(hoja, fila, col + i, _num(valor), FMT_MONTO, negrita=True, relleno=AZUL_CLARO)

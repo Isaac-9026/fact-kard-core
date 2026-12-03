@@ -27,7 +27,7 @@ class ConciliacionFinalTests(b4.ConciliacionIntegralTests):
                                {'periodo_id': self.enero.id, 'producto_id': self.producto.id}, **self.headers)
         ws = openpyxl.load_workbook(io.BytesIO(resp.content))['Kardex Valorizado']
         totales = next(r for r in ws.iter_rows(min_row=8) if r[0].value == 'TOTALES DEL REPORTE')
-        fuentes['Excel Kardex'] = (D(repr(totales[11].value)), D(repr(totales[13].value)), None)
+        fuentes['Excel Kardex'] = (D(repr(totales[13].value)), D(repr(totales[15].value)), None)
         # 13.1: el valor de cada establecimiento tras el último movimiento del período.
         reportes = [r for r in generar_formato_131(empresa_id=self.empresa.id, periodo_id=self.enero.id)['reportes']
                     if r['cabecera']['producto_id'] == self.producto.id]

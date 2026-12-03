@@ -400,14 +400,13 @@ class CostoVentasApiTests(CostoVentasBase):
         self.assertEqual(D(str(resumen['− Saldo final (Kardex)'])), D('500'))
         self.assertEqual(D(str(resumen['= COSTO DE VENTA'])), D('530'))
         self.assertEqual(D(str(resumen['Diferencia (debe ser 0)'])), D('0'))
-        self.assertEqual(D(str(resumen['Diferencia (promedio − Kardex)'])), D('0'))
+        self.assertNotIn('Diferencia (promedio − Kardex)', resumen)   # el Excel solo muestra el costo de venta
+        self.assertFalse(any('Comparación' in str(c) for f in filas for c in f if c))
         self.assertFalse(any(str(k).strip().startswith('− Mermas') for k in resumen))   # sin mermas no hay línea
         producto = [f for f in filas if f[0] == self.producto.codigo_interno][0]
         self.assertEqual(D(str(producto[21])), D('53'))      # unidades vendidas
         self.assertEqual(D(str(producto[23])), D('530'))     # costo de venta (Kardex)
-        self.assertEqual(D(str(producto[24])), D('10'))      # comparación: P.U. promedio del período
-        self.assertEqual(D(str(producto[25])), D('530'))     # comparación: costo con promedio
-        self.assertEqual(D(str(producto[27])), D('530'))     # detalle: mercadería vendida
+        self.assertEqual(D(str(producto[24])), D('530'))     # detalle: mercadería vendida
         total = [f for f in filas if f[0] == 'TOTAL EMPRESA'][0]
         self.assertEqual(D(str(total[23])), D('530'))
         self.assertFalse(any('no aplica' in str(f[0]) for f in filas if f[0]))
@@ -424,7 +423,7 @@ class CostoVentasApiTests(CostoVentasBase):
         producto = [f for f in filas if f[0] == self.producto.codigo_interno][0]
         self.assertEqual(D(str(producto[20])), D('30'))      # salidas que no son ventas
         self.assertEqual(D(str(producto[23])), D('530'))     # costo de venta
-        self.assertEqual(D(str(producto[29])), D('30'))      # detalle: mermas
+        self.assertEqual(D(str(producto[26])), D('30'))      # detalle: mermas
 
     def test_excel_kardex_filtro_almacen_avisa_que_es_por_empresa(self):
         hoja = self._hoja_kardex(periodo_id=self.enero.id, almacen_id=self.almacen.id)
@@ -443,7 +442,7 @@ class CostoVentasApiTests(CostoVentasBase):
         self.assertEqual(D(str(meses['2026-02'][5])), D(febrero['costo_venta']['valor']))
         self.assertEqual(D(str(meses['TOTAL'][5])),
                          D(enero['costo_venta']['valor']) + D(febrero['costo_venta']['valor']))
-        self.assertEqual(D(str(meses['2026-02'][6])), D(febrero['comparacion']['costo_venta']['valor']))
+        self.assertEqual(len(meses['2026-02']), 6)   # sin columnas de comparación con el promedio
         self.assertIsNone(meses['TOTAL'][1])
         self.assertTrue(any('elija un período' in str(f[0]) for f in filas if f[0]))
 
@@ -472,8 +471,7 @@ class CostoVentasApiTests(CostoVentasBase):
         hoja = self._hoja_kardex(producto_id=self.producto.id)
         fila_total = [f for f in hoja.iter_rows(values_only=True) if f[0] == 'TOTAL'][0]
         self.assertEqual(D(str(fila_total[5])), D(total['costo_venta']))
-        self.assertEqual(D(str(fila_total[6])), D(total['costo_venta_promedio']))
-        self.assertEqual(D(str(fila_total[7])), D(total['diferencia_metodo']))
+        self.assertEqual(len([c for c in fila_total if c is not None]), 4)  # sin columnas de comparación
         # El rango enero–febrero da el mismo costo principal (Kardex); solo su comparación usa un promedio único.
         rango = self.reporte(self.enero, hasta=self.febrero)
         self.assertEqual(D(rango['totales']['costo_venta']['valor']), D(total['costo_venta']))

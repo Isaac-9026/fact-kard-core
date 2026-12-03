@@ -49,7 +49,7 @@ class ExcelKardexPrecisionTests(Bloque2Fixture, TestCase):
         api = self.client.get(reverse('kardex-report'), {'producto_id': self.producto.id}, **self.headers).data
         ws = openpyxl.load_workbook(io.BytesIO(resp.content))['Kardex Valorizado']
         for i, fila in enumerate(api['movimientos']):
-            for col, campo in ((12, 'saldo_cantidad'), (13, 'cpp'), (14, 'saldo_valor')):
+            for col, campo in ((14, 'saldo_cantidad'), (15, 'cpp'), (16, 'saldo_valor')):
                 with self.subTest(fila=i, campo=campo):
                     # El número leído de Excel, llevado a texto corto, es el Decimal de la API.
                     self.assertEqual(D(repr(ws.cell(row=8 + i, column=col).value)), D(fila[campo]))

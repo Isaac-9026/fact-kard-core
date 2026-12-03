@@ -209,15 +209,15 @@ class SaldoKardexTests(SaldoKardexBase, TestCase):
                 fila_excel = 8
                 if filtros:
                     self.assertEqual(ws.cell(row=8, column=1).value, 'SALDO INICIAL')
-                    self.assertEqual(D(str(ws.cell(row=8, column=12).value)), D(data['resumen']['saldo_inicial_cantidad']))
-                    self.assertEqual(D(str(ws.cell(row=8, column=14).value)), D(data['resumen']['saldo_inicial_valor']))
+                    self.assertEqual(D(str(ws.cell(row=8, column=14).value)), D(data['resumen']['saldo_inicial_cantidad']))
+                    self.assertEqual(D(str(ws.cell(row=8, column=16).value)), D(data['resumen']['saldo_inicial_valor']))
                     fila_excel = 9
                 for i, fila in enumerate(data['movimientos']):
-                    for col, campo in ((12, 'saldo_cantidad'), (13, 'cpp'), (14, 'saldo_valor')):
+                    for col, campo in ((14, 'saldo_cantidad'), (15, 'cpp'), (16, 'saldo_valor')):
                         self.assertAlmostEqual(ws.cell(row=fila_excel + i, column=col).value, float(fila[campo]), places=8)
                 totales = fila_excel + len(data['movimientos'])
                 self.assertEqual(ws.cell(row=totales, column=1).value, 'TOTALES DEL REPORTE')
-                self.assertAlmostEqual(ws.cell(row=totales, column=14).value, float(data['resumen']['saldo_final_valor']), places=8)
+                self.assertAlmostEqual(ws.cell(row=totales, column=16).value, float(data['resumen']['saldo_final_valor']), places=8)
 
     # 10
     def test_saldo_final_igual_a_fuente_contable(self):

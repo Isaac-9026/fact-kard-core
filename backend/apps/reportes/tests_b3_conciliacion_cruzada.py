@@ -35,16 +35,16 @@ def continuidad_excel(libro):
         if r[0] == 'Fecha':
             en_datos, cantidad, valor = True, 0.0, 0.0
             continue
-        if not en_datos or r[0] is None and r[11] is None:
+        if not en_datos or r[0] is None and r[13] is None:
             continue
         if r[0] == 'SALDO INICIAL':
-            cantidad, valor = float(r[11] or 0), float(r[13] or 0)
+            cantidad, valor = float(r[13] or 0), float(r[15] or 0)
             continue
         if str(r[0]).startswith('TOTALES'):
             break
-        cantidad += float(r[5] or 0) - float(r[8] or 0)
-        valor += float(r[7] or 0) - float(r[10] or 0)
-        filas.append((r[1], cantidad, float(r[11]), valor, float(r[13])))
+        cantidad += float(r[7] or 0) - float(r[10] or 0)
+        valor += float(r[9] or 0) - float(r[12] or 0)
+        filas.append((f'{r[1]} {r[2]}-{r[3]}', cantidad, float(r[13]), valor, float(r[15])))
     resultado['Kardex Valorizado'] = filas
     ws = libro['Movimientos']
     filas, cantidad, valor = [], None, None

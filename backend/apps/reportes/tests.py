@@ -337,29 +337,31 @@ class KardexReportesTest(TestCase):
         ws1 = wb["Kardex Valorizado"]
         # Filas 6 y 7 son encabezados, filas 8, 9, 10 son los 3 movimientos
         self.assertEqual(ws1.cell(row=8, column=1).value, "2026-01-10")
-        self.assertEqual(ws1.cell(row=8, column=2).value, "01 F001-00001234")
-        self.assertEqual(Decimal(str(ws1.cell(row=8, column=6).value)), Decimal('100.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=8, column=8).value)), Decimal('1000.0'))
+        self.assertEqual(ws1.cell(row=8, column=2).value, "01")
+        self.assertEqual(ws1.cell(row=8, column=3).value, "F001")
+        self.assertEqual(ws1.cell(row=8, column=4).value, "00001234")
+        self.assertEqual(Decimal(str(ws1.cell(row=8, column=8).value)), Decimal('100.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=8, column=10).value)), Decimal('1000.0'))
 
         self.assertEqual(ws1.cell(row=9, column=1).value, "2026-01-15")
-        self.assertEqual(Decimal(str(ws1.cell(row=9, column=6).value)), Decimal('50.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=9, column=8).value)), Decimal('50.0'))
 
         self.assertEqual(ws1.cell(row=10, column=1).value, "2026-01-20")
-        self.assertEqual(Decimal(str(ws1.cell(row=10, column=9).value)), Decimal('40.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=10, column=11).value)), Decimal('440.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=10, column=12).value)), Decimal('110.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=10, column=13).value)), Decimal('11.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=10, column=14).value)), Decimal('1210.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=10, column=11).value)), Decimal('40.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=10, column=13).value)), Decimal('440.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=10, column=14).value)), Decimal('110.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=10, column=15).value)), Decimal('11.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=10, column=16).value)), Decimal('1210.0'))
 
         # Fila 11: Fila de Totales
         self.assertEqual(ws1.cell(row=11, column=1).value, "TOTALES DEL REPORTE")
-        self.assertEqual(Decimal(str(ws1.cell(row=11, column=6).value)), Decimal('150.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=11, column=8).value)), Decimal('1650.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=11, column=9).value)), Decimal('40.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=11, column=11).value)), Decimal('440.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=11, column=12).value)), Decimal('110.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=11, column=13).value)), Decimal('11.0'))
-        self.assertEqual(Decimal(str(ws1.cell(row=11, column=14).value)), Decimal('1210.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=11, column=8).value)), Decimal('150.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=11, column=10).value)), Decimal('1650.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=11, column=11).value)), Decimal('40.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=11, column=13).value)), Decimal('440.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=11, column=14).value)), Decimal('110.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=11, column=15).value)), Decimal('11.0'))
+        self.assertEqual(Decimal(str(ws1.cell(row=11, column=16).value)), Decimal('1210.0'))
 
     def test_aislamiento_multiempresa(self):
         """Verifica que Empresa A no pueda ver ni exportar el Kardex de Empresa B."""

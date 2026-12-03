@@ -94,6 +94,31 @@ def ajustar_ancho_columnas(ws, min_width=12):
         ws.column_dimensions[col_letter].width = max(max_len + 3, min_width)
 
 
+def partir_documento_referencia(referencia):
+    """
+    Separa la referencia del Kardex en (tipo, serie, número, es_extorno), como el Formato 13.1.
+    '03 BS01-00042521' -> ('03', 'BS01', '00042521', False)
+    'EXTORNO 03 BS01-00042521' -> ('03', 'BS01', '00042521', True)
+    Referencias internas sin comprobante SUNAT ('SI-000001', 'NI-…', 'TR-…') -> tipo '00' (Tabla 10: Otros).
+    """
+    texto = (referencia or '').strip()
+    es_extorno = False
+    if texto.upper().startswith('EXTORNO '):
+        es_extorno = True
+        texto = texto[len('EXTORNO '):].strip()
+    tipo = ''
+    partes = texto.split(' ', 1)
+    if len(partes) == 2 and partes[0].isdigit() and len(partes[0]) <= 2:
+        tipo, texto = partes[0].zfill(2), partes[1].strip()
+    if '-' in texto:
+        serie, numero = texto.rsplit('-', 1)
+    else:
+        serie, numero = '', texto
+    if not tipo and serie in ('SI', 'NI', 'TR', 'MOV', 'DOC'):
+        tipo = '00'
+    return tipo, serie, numero, es_extorno
+
+
 def resolver_filtros_excel_kardex(*, empresa_id, periodo_id=None, producto_id=None, almacen_id=None):
     """
     SEC-003: resuelve los filtros del encabezado SOLO dentro de la empresa activa.
@@ -199,41 +224,41 @@ def generar_libro_excel_kardex(
     ws1["A4"].font = SUBTITLE_FONT
 
     # Fila 6: Grupos de encabezados
-    ws1.merge_cells("A6:E6")
+    ws1.merge_cells("A6:G6")
     ws1["A6"] = "DATOS DE LA OPERACIÓN"
-    for col_idx in range(1, 6):
+    for col_idx in range(1, 8):
         cell = ws1.cell(row=6, column=col_idx)
         cell.fill = GROUP_OP_FILL
         cell.font = GROUP_FONT
         cell.alignment = ALIGN_CENTER
 
-    ws1.merge_cells("F6:H6")
-    ws1["F6"] = "ENTRADAS"
-    for col_idx in range(6, 9):
+    ws1.merge_cells("H6:J6")
+    ws1["H6"] = "ENTRADAS"
+    for col_idx in range(8, 11):
         cell = ws1.cell(row=6, column=col_idx)
         cell.fill = GROUP_ENT_FILL
         cell.font = GROUP_FONT
         cell.alignment = ALIGN_CENTER
 
-    ws1.merge_cells("I6:K6")
-    ws1["I6"] = "SALIDAS"
-    for col_idx in range(9, 12):
+    ws1.merge_cells("K6:M6")
+    ws1["K6"] = "SALIDAS"
+    for col_idx in range(11, 14):
         cell = ws1.cell(row=6, column=col_idx)
         cell.fill = GROUP_SAL_FILL
         cell.font = GROUP_FONT
         cell.alignment = ALIGN_CENTER
 
-    ws1.merge_cells("L6:N6")
-    ws1["L6"] = "SALDO VALORIZADO"
-    for col_idx in range(12, 15):
+    ws1.merge_cells("N6:P6")
+    ws1["N6"] = "SALDO VALORIZADO"
+    for col_idx in range(14, 17):
         cell = ws1.cell(row=6, column=col_idx)
         cell.fill = GROUP_SALDO_FILL
         cell.font = GROUP_FONT
         cell.alignment = ALIGN_CENTER
 
-    # Fila 7: Subcolumnas contables
+    # Fila 7: Subcolumnas contables (comprobante en Tipo / Serie / Número, como el Formato 13.1)
     headers_col = [
-        "Fecha", "Documento Ref.", "Tipo Operación", "Naturaleza", "Almacén",
+        "Fecha", "Tipo", "Serie", "Número", "Tipo Operación", "Naturaleza", "Almacén",
         "Cantidad", "Costo Unit.", "Valor Total",
         "Cantidad", "Costo Unit.", "Valor Total",
         "Cantidad", "CPP", "Valor Total"
@@ -242,7 +267,7 @@ def generar_libro_excel_kardex(
         cell = ws1.cell(row=7, column=idx, value=header)
         cell.fill = COL_HEADER_FILL
         cell.font = COL_HEADER_FONT
-        cell.alignment = ALIGN_CENTER if idx in [1, 2, 4] else (ALIGN_RIGHT if idx >= 6 else ALIGN_LEFT)
+        cell.alignment = ALIGN_CENTER if idx in [1, 2, 3, 4, 6] else (ALIGN_RIGHT if idx >= 8 else ALIGN_LEFT)
         cell.border = DATA_BORDER
 
     # Filas de datos
@@ -252,18 +277,18 @@ def generar_libro_excel_kardex(
     # al rango (mismo valor que la API: resumen.saldo_inicial_*).
     if fecha_desde or periodo_id:
         saldos_ini = data_kardex['saldos_iniciales']
-        ws1.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=11)
+        ws1.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=13)
         ws1.cell(row=current_row, column=1, value="SALDO INICIAL").alignment = Alignment(horizontal="right", vertical="center")
         cpp_ini = saldos_ini[0]['cpp'] if len(saldos_ini) == 1 else None
         for col, valor, fmt in (
-            (12, resumen['saldo_inicial_cantidad'], FMT_QTY),
-            (13, cpp_ini, FMT_COST),
-            (14, resumen['saldo_inicial_valor'], FMT_MONEY),
+            (14, resumen['saldo_inicial_cantidad'], FMT_QTY),
+            (15, cpp_ini, FMT_COST),
+            (16, resumen['saldo_inicial_valor'], FMT_MONEY),
         ):
             celda = ws1.cell(row=current_row, column=col, value=_num(valor))
             celda.number_format = fmt
             celda.alignment = ALIGN_RIGHT
-        for col_idx in range(1, 15):
+        for col_idx in range(1, 17):
             celda = ws1.cell(row=current_row, column=col_idx)
             celda.font = TOTALS_FONT
             celda.border = DATA_BORDER
@@ -273,52 +298,60 @@ def generar_libro_excel_kardex(
         fill_to_use = DATA_ALT_FILL if current_row % 2 == 0 else PatternFill(fill_type=None)
 
         # Celdas de operación
+        tipo_doc, serie_doc, numero_doc, es_extorno = partir_documento_referencia(row_data['documento_referencia'])
+        tipo_op_txt = f"{row_data['tipo_operacion_codigo']} {row_data['tipo_operacion_descripcion']}".strip()
+        if es_extorno:
+            tipo_op_txt = f"{tipo_op_txt} (EXTORNO)"
         ws1.cell(row=current_row, column=1, value=str(row_data['fecha'])).alignment = ALIGN_CENTER
-        ws1.cell(row=current_row, column=2, value=row_data['documento_referencia']).alignment = ALIGN_CENTER
-        ws1.cell(row=current_row, column=3, value=f"{row_data['tipo_operacion_codigo']} {row_data['tipo_operacion_descripcion']}").alignment = ALIGN_LEFT
-        ws1.cell(row=current_row, column=4, value=row_data['naturaleza']).alignment = ALIGN_CENTER
-        ws1.cell(row=current_row, column=5, value=f"{row_data['almacen_codigo']} - {row_data['almacen_nombre']}").alignment = ALIGN_LEFT
+        ws1.cell(row=current_row, column=2, value=tipo_doc).alignment = ALIGN_CENTER
+        ws1.cell(row=current_row, column=3, value=serie_doc).alignment = ALIGN_CENTER
+        c_num = ws1.cell(row=current_row, column=4, value=numero_doc)
+        c_num.number_format = "@"  # texto: conserva los ceros a la izquierda
+        c_num.alignment = ALIGN_CENTER
+        ws1.cell(row=current_row, column=5, value=tipo_op_txt).alignment = ALIGN_LEFT
+        ws1.cell(row=current_row, column=6, value=row_data['naturaleza']).alignment = ALIGN_CENTER
+        ws1.cell(row=current_row, column=7, value=f"{row_data['almacen_codigo']} - {row_data['almacen_nombre']}").alignment = ALIGN_LEFT
 
         # Bloque Entradas
-        c_ec = ws1.cell(row=current_row, column=6, value=_num(row_data['entrada_cantidad']))
+        c_ec = ws1.cell(row=current_row, column=8, value=_num(row_data['entrada_cantidad']))
         c_ec.number_format = FMT_QTY
         c_ec.alignment = ALIGN_RIGHT
 
-        c_ecu = ws1.cell(row=current_row, column=7, value=_num(row_data['entrada_costo_unitario']))
+        c_ecu = ws1.cell(row=current_row, column=9, value=_num(row_data['entrada_costo_unitario']))
         c_ecu.number_format = FMT_COST
         c_ecu.alignment = ALIGN_RIGHT
 
-        c_ev = ws1.cell(row=current_row, column=8, value=_num(row_data['entrada_valor']))
+        c_ev = ws1.cell(row=current_row, column=10, value=_num(row_data['entrada_valor']))
         c_ev.number_format = FMT_MONEY
         c_ev.alignment = ALIGN_RIGHT
 
         # Bloque Salidas
-        c_sc = ws1.cell(row=current_row, column=9, value=_num(row_data['salida_cantidad']))
+        c_sc = ws1.cell(row=current_row, column=11, value=_num(row_data['salida_cantidad']))
         c_sc.number_format = FMT_QTY
         c_sc.alignment = ALIGN_RIGHT
 
-        c_scu = ws1.cell(row=current_row, column=10, value=_num(row_data['salida_costo_unitario']))
+        c_scu = ws1.cell(row=current_row, column=12, value=_num(row_data['salida_costo_unitario']))
         c_scu.number_format = FMT_COST
         c_scu.alignment = ALIGN_RIGHT
 
-        c_sv = ws1.cell(row=current_row, column=11, value=_num(row_data['salida_valor']))
+        c_sv = ws1.cell(row=current_row, column=13, value=_num(row_data['salida_valor']))
         c_sv.number_format = FMT_MONEY
         c_sv.alignment = ALIGN_RIGHT
 
         # Bloque Saldo Final
-        c_sdc = ws1.cell(row=current_row, column=12, value=_num(row_data['saldo_cantidad']))
+        c_sdc = ws1.cell(row=current_row, column=14, value=_num(row_data['saldo_cantidad']))
         c_sdc.number_format = FMT_QTY
         c_sdc.alignment = ALIGN_RIGHT
 
-        c_cpp = ws1.cell(row=current_row, column=13, value=_num(row_data['cpp']))
+        c_cpp = ws1.cell(row=current_row, column=15, value=_num(row_data['cpp']))
         c_cpp.number_format = FMT_COST
         c_cpp.alignment = ALIGN_RIGHT
 
-        c_sdv = ws1.cell(row=current_row, column=14, value=_num(row_data['saldo_valor']))
+        c_sdv = ws1.cell(row=current_row, column=16, value=_num(row_data['saldo_valor']))
         c_sdv.number_format = FMT_MONEY
         c_sdv.alignment = ALIGN_RIGHT
 
-        for col_idx in range(1, 15):
+        for col_idx in range(1, 17):
             cell = ws1.cell(row=current_row, column=col_idx)
             cell.font = DATA_FONT
             cell.border = DATA_BORDER
@@ -328,51 +361,51 @@ def generar_libro_excel_kardex(
         current_row += 1
 
     # Fila de Totales
-    ws1.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=5)
+    ws1.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=7)
     total_lbl = ws1.cell(row=current_row, column=1, value="TOTALES DEL REPORTE")
     total_lbl.font = TOTALS_FONT
     total_lbl.alignment = Alignment(horizontal="right", vertical="center")
 
-    tot_ec = ws1.cell(row=current_row, column=6, value=_num(resumen['total_entradas_cantidad']))
+    tot_ec = ws1.cell(row=current_row, column=8, value=_num(resumen['total_entradas_cantidad']))
     tot_ec.number_format = FMT_QTY
     tot_ec.alignment = ALIGN_RIGHT
     tot_ec.font = TOTALS_FONT
 
-    ws1.cell(row=current_row, column=7, value="—").alignment = ALIGN_CENTER
+    ws1.cell(row=current_row, column=9, value="—").alignment = ALIGN_CENTER
 
-    tot_ev = ws1.cell(row=current_row, column=8, value=_num(resumen['total_entradas_valor']))
+    tot_ev = ws1.cell(row=current_row, column=10, value=_num(resumen['total_entradas_valor']))
     tot_ev.number_format = FMT_MONEY
     tot_ev.alignment = ALIGN_RIGHT
     tot_ev.font = TOTALS_FONT
 
-    tot_sc = ws1.cell(row=current_row, column=9, value=_num(resumen['total_salidas_cantidad']))
+    tot_sc = ws1.cell(row=current_row, column=11, value=_num(resumen['total_salidas_cantidad']))
     tot_sc.number_format = FMT_QTY
     tot_sc.alignment = ALIGN_RIGHT
     tot_sc.font = TOTALS_FONT
 
-    ws1.cell(row=current_row, column=10, value="—").alignment = ALIGN_CENTER
+    ws1.cell(row=current_row, column=12, value="—").alignment = ALIGN_CENTER
 
-    tot_sv = ws1.cell(row=current_row, column=11, value=_num(resumen['total_salidas_valor']))
+    tot_sv = ws1.cell(row=current_row, column=13, value=_num(resumen['total_salidas_valor']))
     tot_sv.number_format = FMT_MONEY
     tot_sv.alignment = ALIGN_RIGHT
     tot_sv.font = TOTALS_FONT
 
-    tot_sdc = ws1.cell(row=current_row, column=12, value=_num(resumen['saldo_final_cantidad']))
+    tot_sdc = ws1.cell(row=current_row, column=14, value=_num(resumen['saldo_final_cantidad']))
     tot_sdc.number_format = FMT_QTY
     tot_sdc.alignment = ALIGN_RIGHT
     tot_sdc.font = TOTALS_FONT
 
-    tot_cpp = ws1.cell(row=current_row, column=13, value=_num(resumen['cpp_final']))
+    tot_cpp = ws1.cell(row=current_row, column=15, value=_num(resumen['cpp_final']))
     tot_cpp.number_format = FMT_COST
     tot_cpp.alignment = ALIGN_RIGHT
     tot_cpp.font = TOTALS_FONT
 
-    tot_sdv = ws1.cell(row=current_row, column=14, value=_num(resumen['saldo_final_valor']))
+    tot_sdv = ws1.cell(row=current_row, column=16, value=_num(resumen['saldo_final_valor']))
     tot_sdv.number_format = FMT_MONEY
     tot_sdv.alignment = ALIGN_RIGHT
     tot_sdv.font = TOTALS_FONT
 
-    for col_idx in range(1, 15):
+    for col_idx in range(1, 17):
         cell = ws1.cell(row=current_row, column=col_idx)
         cell.fill = TOTALS_FILL
         cell.border = TOTALS_BORDER
