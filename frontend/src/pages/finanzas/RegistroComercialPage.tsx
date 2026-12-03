@@ -78,7 +78,7 @@ export function RegistroComercialPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Registro de ventas y compras"
+        title="Registro de Compras y Ventas"
         description="Comprobantes del período con base, IGV, total y condición. Reporte comercial interno (no es PLE/SIRE)."
         icon={<BookText className="h-5 w-5" />}
       />
