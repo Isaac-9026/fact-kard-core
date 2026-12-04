@@ -395,8 +395,11 @@ def _emparejar_devoluciones(grupos, productos, empresa_id):
     """
     Cada nota de crédito necesita su comprobante de origen: una venta (o compra) del mismo producto
     ANTERIOR a la nota (fecha menor, o el mismo día pero más arriba en el mismo archivo).
+    0) Nota de varios productos: un solo comprobante (de fecha <= a la nota) que tenga TODOS sus
+       productos con la misma cantidad, porque cada nota anula un comprobante completo.
     1) Misma cantidad, la más reciente: en el Excel y luego en lo ya registrado.
     2) Si no hay, la más reciente con cantidad suficiente (origen aproximado, queda observado).
+    Una nota de compra solo devuelve compras del mismo proveedor (RUC).
     En cada línea de la nota queda `origen`: ('EXCEL', clave, índice) o ('SISTEMA', id del detalle).
     """
     disponible = {}
@@ -411,28 +414,102 @@ def _emparejar_devoluciones(grupos, productos, empresa_id):
     def anterior(c, nota):
         return c[0] < nota.fecha or (c[0] == nota.fecha and c[1] == nota.archivo and c[2] < nota.fila)
 
+    def filtra_proveedor(nota):
+        return nota.clase == 'COMPRA' and bool(nota.ruc)
+
+    def mismo_proveedor(clave_origen, nota):
+        return not filtra_proveedor(nota) or clave_origen[0] == nota.ruc
+
     def del_excel(nota, exacta):
         opciones = [
             c for c in candidatos[(nota.clase, nota.codigo)]
-            if anterior(c, nota) and (disponible[('EXCEL', c[3], c[4])] == nota.cantidad if exacta
-                                      else disponible[('EXCEL', c[3], c[4])] >= nota.cantidad)
+            if anterior(c, nota) and mismo_proveedor(c[3], nota)
+            and (disponible[('EXCEL', c[3], c[4])] == nota.cantidad if exacta
+                 else disponible[('EXCEL', c[3], c[4])] >= nota.cantidad)
         ]
         return max(opciones, key=lambda c: (c[0], c[2]), default=None)
+
+    def detalles_sistema(nota, **filtros):
+        qs = DocumentoDetalle.objects.filter(
+            documento__empresa_id=empresa_id, documento__clase=nota.clase, documento__estado='CONFIRMADO',
+            documento__tipo_comprobante__es_nota=False, documento__fecha_emision__lte=nota.fecha,
+            revertida_en__isnull=True, **filtros,
+        ).select_related('documento__tipo_comprobante')
+        if filtra_proveedor(nota):
+            qs = qs.filter(documento__ruc_emisor=nota.ruc)
+        return qs
 
     def del_sistema(nota, exacta):
         producto = productos.get(nota.codigo)
         if not producto:
             return None
-        qs = DocumentoDetalle.objects.filter(
-            documento__empresa_id=empresa_id, documento__clase=nota.clase, documento__estado='CONFIRMADO',
-            documento__tipo_comprobante__es_nota=False, documento__fecha_emision__lte=nota.fecha, producto=producto,
-            revertida_en__isnull=True,
-        ).select_related('documento__tipo_comprobante').order_by('-documento__fecha_emision', '-id')
+        qs = detalles_sistema(nota, producto=producto).order_by('-documento__fecha_emision', '-id')
         qs = qs.filter(cantidad_original=nota.cantidad) if exacta else qs.filter(cantidad_original__gte=nota.cantidad)
         for detalle in qs[:50]:
             if detalle.cantidad_original - usados_sistema[detalle.id] >= nota.cantidad:
                 return detalle
         return None
+
+    def clave_sistema(documento):
+        return (documento.ruc_emisor, documento.tipo_comprobante.codigo_sunat,
+                documento.serie_normalizada, documento.numero_normalizado)
+
+    def asignar(lineas, opciones):
+        """Una opción propia (mismo código y cantidad exacta) para cada línea de la nota, o None."""
+        libres = list(opciones)
+        llaves = []
+        for l in lineas:
+            opcion = next((o for o in libres if o[1] == l.codigo and o[2] == l.cantidad), None)
+            if opcion is None:
+                return None
+            libres.remove(opcion)
+            llaves.append(opcion[0])
+        return llaves
+
+    def origen_unico(lineas):
+        """Un solo comprobante con todos los productos de la nota por la misma cantidad disponible."""
+        nota = lineas[0]
+        propuestas = []
+        por_comprobante = defaultdict(list)
+        for codigo in {l.codigo for l in lineas}:
+            for c in candidatos[(nota.clase, codigo)]:
+                if c[0] <= nota.fecha and mismo_proveedor(c[3], nota):
+                    por_comprobante[c[3]].append(c)
+        for clave_origen, cs in por_comprobante.items():
+            cs.sort(key=lambda c: c[4])
+            llaves = asignar(lineas, [(('EXCEL', c[3], c[4]), c[5].codigo, disponible[('EXCEL', c[3], c[4])]) for c in cs])
+            if llaves:
+                fecha = cs[0][0]
+                orden = (clave_origen[2][:1] == nota.serie[:1], fecha, 1, max((c[1], c[2]) for c in cs))
+                propuestas.append((orden, llaves, ('EXCEL', clave_origen, fecha, cs[0][5].naturaleza)))
+
+        ids_productos = {productos[l.codigo].id: l.codigo for l in lineas if productos.get(l.codigo)}
+        if len(ids_productos) == len({l.codigo for l in lineas}):
+            por_documento = defaultdict(list)
+            for detalle in detalles_sistema(
+                nota, producto_id__in=ids_productos, cantidad_original__in={l.cantidad for l in lineas},
+            ).order_by('documento_id', 'id'):
+                por_documento[detalle.documento_id].append(detalle)
+            for detalles in por_documento.values():
+                llaves = asignar(lineas, [
+                    (('SISTEMA', d.id), ids_productos[d.producto_id], d.cantidad_original - usados_sistema[d.id])
+                    for d in detalles
+                ])
+                if llaves:
+                    documento = detalles[0].documento
+                    orden = (documento.serie_normalizada[:1] == nota.serie[:1], documento.fecha_emision, 0, (documento.id,))
+                    propuestas.append((orden, llaves, ('SISTEMA', clave_sistema(documento), documento.fecha_emision, None)))
+
+        if not propuestas:
+            return None
+        _, llaves, destino = max(propuestas, key=lambda p: p[0])
+        for l, llave in zip(lineas, llaves):
+            l.origen = llave
+            if llave[0] == 'EXCEL':
+                disponible[llave] -= l.cantidad
+            else:
+                usados_sistema[llave[1]] += l.cantidad
+        return destino
 
     origenes = {}
     for clave, lineas in grupos.items():
@@ -440,8 +517,12 @@ def _emparejar_devoluciones(grupos, productos, empresa_id):
             continue
         destinos = set()
         aproximado = False
+        if len(lineas) > 1 and all(not l.errores and l.fecha for l in lineas):
+            unico = origen_unico(lineas)
+            if unico:
+                destinos.add(unico)
         for l in lineas:
-            if l.errores or not l.fecha:
+            if l.errores or not l.fecha or l.origen:
                 continue
             encontrado = None
             for exacta in (True, False):
@@ -457,7 +538,7 @@ def _emparejar_devoluciones(grupos, productos, empresa_id):
                     d = detalle.documento
                     usados_sistema[detalle.id] += l.cantidad
                     l.origen = ('SISTEMA', detalle.id)
-                    destinos.add(('SISTEMA', (d.ruc_emisor, d.tipo_comprobante.codigo_sunat, d.serie_normalizada, d.numero_normalizado), d.fecha_emision, None))
+                    destinos.add(('SISTEMA', clave_sistema(d), d.fecha_emision, None))
                     encontrado = True
                     break
             if not encontrado:
@@ -495,13 +576,14 @@ def _texto_decimal(valor):
 
 def _orden(lineas, origen=None):
     """Por fecha; el mismo día primero las entradas (más stock disponible), luego las salidas. Una nota
-    cuyo origen es una salida del mismo día va al final, después de su origen."""
+    cuyo origen es una salida del mismo día va inmediatamente después de su origen (y antes de las
+    salidas siguientes, que pueden vender lo devuelto)."""
     primera = lineas[0]
     if origen and origen.get('_mismo_dia_salida'):
-        rango = 2
-    else:
-        rango = 0 if primera.naturaleza == 'ENTRADA' else 1
-    return (primera.fecha or date.max, rango, primera.serie, primera.numero.zfill(12))
+        _, _, serie_origen, numero_origen = origen['_clave']
+        return (primera.fecha or date.max, 1, serie_origen, numero_origen.zfill(12), 1)
+    rango = 0 if primera.naturaleza == 'ENTRADA' else 1
+    return (primera.fecha or date.max, rango, primera.serie, primera.numero.zfill(12), 0)
 
 
 def _cantidad(valor):

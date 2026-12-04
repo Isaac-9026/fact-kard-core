@@ -269,6 +269,81 @@ class DevolucionesTests(ImportacionKardexBase):
         self.assertEqual(c['estado'], 'NUEVO')
         self.assertEqual(c['origen']['fuente'], 'SISTEMA')
 
+    def test_nota_de_varios_productos_anula_un_solo_comprobante(self):
+        """Kardex 2023: B001-3 (10/05) anula completa la boleta BS01-44199; cada línea por separado
+        apuntaría a comprobantes distintos (BS01-44300 es posterior y tiene uno de los productos)."""
+        datos = self.previa(excel([
+            venta('011004', 2, 3, 'BS01', 44198, 1, 41.3),
+            venta('011049', 2, 3, 'BS01', 44198, 1, 41.3),
+            venta('011004', 4, 3, 'BS01', 44199, 2, 41.3),
+            venta('011049', 4, 3, 'BS01', 44199, 5, 41.3),
+            venta('011049', 6, 3, 'BS01', 44300, 5, 41.3),
+            devolucion('011004', 10, 'B001', 3, 2),
+            devolucion('011049', 10, 'B001', 3, 5),
+            venta('011004', 10, 1, 'FS01', 16711, 2, 41.3),
+            venta('011049', 10, 1, 'FS01', 16711, 5, 41.3),
+        ]))
+        nc = self.comp(datos, 'B001', 3)
+        self.assertEqual(nc['estado'], 'NUEVO')
+        self.assertEqual(nc['origen'], {'fuente': 'EXCEL', 'comprobante': 'BS01-44199', 'tipo': '03', 'aproximado': False})
+        self.assertEqual(self.comp(datos, 'FS01', 16711)['estado'], 'NUEVO')
+
+    def test_nota_de_varios_productos_listada_antes_de_su_factura_del_mismo_dia(self):
+        datos = self.previa(excel([
+            devolucion('011004', 10, 'FC01', 5, 1),
+            devolucion('011049', 10, 'FC01', 5, 2),
+            venta('011004', 10, 1, 'FS01', 18304, 1, 41.3),
+            venta('011049', 10, 1, 'FS01', 18304, 2, 41.3),
+        ]))
+        nc = self.comp(datos, 'FC01', 5)
+        self.assertEqual(nc['estado'], 'NUEVO')
+        self.assertEqual(nc['origen']['comprobante'], 'FS01-18304')
+        self.assertFalse(nc['origen']['aproximado'])
+        self.assertEqual([c['serie'] for c in datos['comprobantes']], ['FS01', 'FC01'])
+
+    def test_nota_de_varios_productos_con_origen_ya_registrado(self):
+        self.documento_confirmado('VENTA', [
+            self.linea('VENTA', '2', '15', producto=self.p1), self.linea('VENTA', '3', '15', producto=self.p2),
+        ], fecha='2026-01-05', tercero=self.cliente, serie='F001')
+        datos = self.previa(excel([
+            devolucion('011004', 8, 'B001', 21, 2),
+            devolucion('011049', 8, 'B001', 21, 3),
+        ]))
+        nc = self.comp(datos, 'B001', 21)
+        self.assertEqual(nc['estado'], 'NUEVO')
+        self.assertEqual(nc['origen']['fuente'], 'SISTEMA')
+        self.assertFalse(nc['origen']['aproximado'])
+
+    def test_nota_de_compra_solo_con_compras_del_mismo_proveedor(self):
+        """Kardex 2023, F001-50 (15/07): la nota de compra no puede devolver una compra de otro RUC."""
+        datos = self.previa(excel([
+            compra('011049', 3, 'F001', 10, 4, 10, ruc=RUC_PROV),
+            compra('011049', 5, 'F002', 20, 4, 10, ruc='20555000222'),
+            ['011049', date(2026, 1, 8), 7, 'F001', 50, '06 Devolución Entregada', 0, 0, 0, 4, 0, 0, RUC_PROV],
+        ], OPC))
+        nc = self.comp(datos, 'F001', 50)
+        self.assertEqual(nc['estado'], 'NUEVO')
+        self.assertEqual(nc['origen']['comprobante'], 'F001-10')
+
+    def test_nota_del_mismo_dia_va_justo_despues_de_su_venta(self):
+        """Kardex 2023, 20/10: FC01-9 devuelve la FS01-18564 y esas 23 unidades se venden en la FS01-18565."""
+        self.documento_confirmado('VENTA', [
+            self.linea('VENTA', '77', '15', producto=self.p1), self.linea('VENTA', '77', '15', producto=self.p2),
+        ], fecha='2026-01-02', tercero=self.cliente, serie='F001')
+        datos = self.previa(excel([
+            devolucion('011004', 20, 'FC01', 9, 23),
+            devolucion('011049', 20, 'FC01', 9, 23),
+            venta('011004', 20, 1, 'FS01', 18564, 23, 41.3),
+            venta('011049', 20, 1, 'FS01', 18564, 23, 41.3),
+            venta('011049', 20, 1, 'FS01', 18565, 23, 41.3),
+        ]))
+        self.assertEqual(
+            [f"{c['serie']}-{c['numero']}" for c in datos['comprobantes']],
+            ['FS01-18564', 'FC01-9', 'FS01-18565'],
+        )
+        self.assertEqual(self.comp(datos, 'FC01', 9)['origen']['comprobante'], 'FS01-18564')
+        self.assertEqual(self.comp(datos, 'FS01', 18565)['estado'], 'NUEVO')
+
 
 class ExistentesTests(ImportacionKardexBase):
     def registrar_compra(self, productos):
