@@ -50,8 +50,10 @@ class KardexReportView(APIView):
 
         filtros = filtros_kardex(request.query_params)
 
+        params = request.query_params
         resultado = consultar_kardex_valorizado(
             empresa_id=empresa_id,
+            paginado='page' in params or 'page_size' in params,
             **filtros,
         )
 

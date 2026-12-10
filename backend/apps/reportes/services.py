@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from django.db.models import Sum
+from django.db.models import Count, DecimalField, Q, Sum, Value
+from django.db.models.functions import Coalesce
 
 from apps.kardex.models import Movimiento
 from apps.empresas.models import Periodo
@@ -124,6 +125,238 @@ def _saldo_mostrado(estado, pendiente, *, por_almacen):
     return {'saldo_cantidad': cantidad, 'cpp': cpp_fila, 'saldo_valor': valor}
 
 
+def _fila_kardex(mov, val, saldo):
+    """Fila del reporte para un movimiento; `saldo` trae saldo_cantidad, cpp y saldo_valor."""
+    val_costo = val.costo_unitario_pen if (val and val.costo_unitario_pen is not None) else None
+    val_total = val.valor_movimiento_pen if (val and val.valor_movimiento_pen is not None) else None
+
+    entrada_cant = entrada_costo = entrada_val = None
+    salida_cant = salida_costo = salida_val = None
+    if mov.naturaleza == 'ENTRADA':
+        entrada_cant = mov.cantidad_base
+        entrada_costo = val_costo if val_costo is not None else DECIMAL_ZERO
+        entrada_val = val_total if val_total is not None else DECIMAL_ZERO
+    elif mov.naturaleza == 'SALIDA':
+        salida_cant = mov.cantidad_base
+        salida_costo = val_costo if val_costo is not None else DECIMAL_ZERO
+        salida_val = val_total if val_total is not None else DECIMAL_ZERO
+    elif mov.naturaleza == 'AJUSTE_VALOR':
+        adj = val_total if val_total is not None else (mov.valor_ajuste_pen or DECIMAL_ZERO)
+        if adj >= Decimal('0'):
+            entrada_cant, entrada_costo, entrada_val = DECIMAL_ZERO, DECIMAL_ZERO, abs(adj)
+        else:
+            salida_cant, salida_costo, salida_val = DECIMAL_ZERO, DECIMAL_ZERO, abs(adj)
+
+    return {
+        'id': mov.id,
+        'fecha': mov.fecha_movimiento,
+        'documento_referencia': obtener_documento_referencia(mov),
+        'tipo_operacion_codigo': (
+            (mov.tipo_operacion.codigo_sunat or mov.tipo_operacion.codigo_interno) if mov.tipo_operacion else ''
+        ),
+        'tipo_operacion_descripcion': mov.tipo_operacion.descripcion if mov.tipo_operacion else '',
+        'naturaleza': mov.naturaleza,
+        'almacen_codigo': mov.almacen.codigo if mov.almacen else '',
+        'almacen_nombre': mov.almacen.nombre if mov.almacen else '',
+        'producto_id': mov.producto_id,
+        'producto_codigo': mov.producto.codigo_interno if mov.producto else '',
+        'producto_descripcion': mov.producto.descripcion if mov.producto else '',
+        'entrada_cantidad': entrada_cant,
+        'entrada_costo_unitario': entrada_costo,
+        'entrada_valor': entrada_val,
+        'salida_cantidad': salida_cant,
+        'salida_costo_unitario': salida_costo,
+        'salida_valor': salida_val,
+        **saldo,
+        'prioridad_dia': mov.prioridad_dia,
+        'secuencia': mov.secuencia,
+        'es_extorno': mov.es_extorno,
+        'movimiento_extornado_id': mov.movimiento_extornado_id,
+        'operacion_extornada_codigo': (
+            mov.movimiento_extornado.tipo_operacion.codigo_interno
+            if mov.movimiento_extornado_id and mov.movimiento_extornado else None
+        ),
+        'generado_por_motor': mov.generado_por_motor,
+        'creado_en': mov.creado_en,
+    }
+
+
+ORDEN_MOTOR = ('fecha_movimiento', 'prioridad_dia', 'secuencia', 'id')
+CERO_DEC = Value(DECIMAL_ZERO, output_field=DecimalField(max_digits=20, decimal_places=8))
+
+
+def _clave_orden(fecha, prioridad, secuencia, pk):
+    return (fecha, prioridad, secuencia, pk)
+
+
+class _FilasPorPagina:
+    """
+    Secuencia perezosa de filas del Kardex: el paginador pide solo el tramo de la página y
+    recién ahí se consultan esos movimientos en la base de datos.
+    """
+
+    def __init__(self, consulta, construir):
+        self._consulta = consulta
+        self._construir = construir
+        self._total = None
+
+    def count(self):
+        if self._total is None:
+            self._total = self._consulta.count()
+        return self._total
+
+    def __len__(self):
+        return self.count()
+
+    def __getitem__(self, indice):
+        if isinstance(indice, slice):
+            return [self._construir(mov) for mov in self._consulta[indice]]
+        return self._construir(self._consulta[indice])
+
+    def __iter__(self):
+        for mov in self._consulta.iterator(chunk_size=2000):
+            yield self._construir(mov)
+
+
+def _ultimo_estado_por_producto(consulta, *, ultimo=True):
+    """Estado (cantidad, cpp, valor) del último (o primer) movimiento de cada producto (DISTINCT ON)."""
+    orden = [f'-{c}' for c in ORDEN_MOTOR] if ultimo else list(ORDEN_MOTOR)
+    filas = consulta.order_by('producto_id', *orden).distinct('producto_id').values_list(
+        'producto_id', 'valorizacion__id', 'valorizacion__saldo_cantidad_empresa',
+        'valorizacion__cpp_empresa', 'valorizacion__saldo_valor_empresa', *ORDEN_MOTOR,
+    )
+    estados = {}
+    for prod_id, val_id, cantidad, cpp, valor, *clave in filas:
+        if val_id is None:
+            estados[prod_id] = ({'cantidad': DECIMAL_ZERO, 'cpp': None, 'valor': DECIMAL_ZERO}, tuple(clave))
+        else:
+            estados[prod_id] = ({'cantidad': cantidad, 'cpp': cpp, 'valor': valor}, tuple(clave))
+    return estados
+
+
+def _consulta_por_paginas(*, empresa_id, ventana, pareja, producto_id, periodo_id, tipo_operacion_id,
+                          fecha_desde, fecha_hasta, inicio, ambito_saldo):
+    """Kardex sin filtro de almacén resuelto en SQL: mismo resultado que el recorrido completo."""
+    cero = {'cantidad': DECIMAL_ZERO, 'cpp': None, 'valor': DECIMAL_ZERO}
+
+    # Saldos de arranque (mismo criterio que _saldo_previo, en una sola consulta).
+    previos = {}
+    if inicio is not None:
+        base = Movimiento.objects.filter(empresa_id=empresa_id, fecha_movimiento__lt=inicio)
+        if producto_id:
+            base = base.filter(producto_id=producto_id)
+        previos = {pid: est for pid, (est, _) in _ultimo_estado_por_producto(base).items()}
+
+    finales_ventana = _ultimo_estado_por_producto(ventana)
+    primeros = _ultimo_estado_por_producto(ventana, ultimo=False)
+
+    # Mismo orden de productos que el recorrido: filtro, previos por id y luego por primera aparición.
+    orden_productos = []
+    if producto_id:
+        orden_productos.append(int(producto_id))
+    elif inicio is not None:
+        orden_productos.extend(sorted(previos))
+    vistos = set(orden_productos)
+    for pid, _ in sorted(primeros.items(), key=lambda item: item[1][1]):
+        if pid not in vistos:
+            orden_productos.append(pid)
+            vistos.add(pid)
+
+    iniciales = {pid: dict(previos.get(pid, cero)) for pid in orden_productos}
+    finales = {pid: (finales_ventana[pid][0] if pid in finales_ventana else iniciales[pid]) for pid in orden_productos}
+
+    # Revertidos ocultos: entre un movimiento oculto y su par, las filas visibles del mismo producto
+    # descuentan el efecto del primero (igual que `pendientes` en el recorrido).
+    tramos = {}
+    if pareja:
+        datos = {
+            pk: (prod, _clave_orden(f, p, s, pk), _signo(nat, cant, valor or DECIMAL_ZERO))
+            for pk, prod, f, p, s, nat, cant, valor in Movimiento.objects.filter(pk__in=list(pareja)).values_list(
+                'pk', 'producto_id', *ORDEN_MOTOR[:3], 'naturaleza', 'cantidad_base',
+                'valorizacion__valor_movimiento_pen',
+            )
+        }
+        for pk, otro in pareja.items():
+            if pk < otro or otro not in datos or pk not in datos:
+                continue
+            a, b = sorted((datos[pk], datos[otro]), key=lambda d: d[1])
+            tramos.setdefault(a[0], []).append((a[1], b[1], a[2]))
+
+    def construir(mov):
+        val = mov.valorizacion
+        estado = {'cantidad': val.saldo_cantidad_empresa, 'cpp': val.cpp_empresa, 'valor': val.saldo_valor_empresa}
+        pendiente = None
+        clave = _clave_orden(mov.fecha_movimiento, mov.prioridad_dia, mov.secuencia, mov.pk)
+        for desde, hasta, efecto in tramos.get(mov.producto_id, ()):
+            if desde < clave < hasta:
+                pendiente = pendiente or [DECIMAL_ZERO, DECIMAL_ZERO]
+                pendiente[0] += efecto[0]
+                pendiente[1] += efecto[1]
+        return _fila_kardex(mov, val, _saldo_mostrado(estado, pendiente, por_almacen=False))
+
+    visibles = ventana
+    if pareja:
+        visibles = visibles.exclude(pk__in=list(pareja))
+    if tipo_operacion_id:
+        visibles = visibles.filter(tipo_operacion_id=int(tipo_operacion_id))
+
+    ajuste = Coalesce('valorizacion__valor_movimiento_pen', 'valor_ajuste_pen', CERO_DEC)
+    valor_mov = Coalesce('valorizacion__valor_movimiento_pen', CERO_DEC)
+    totales = visibles.order_by().annotate(_ajuste=ajuste, _valor=valor_mov).aggregate(
+        entradas_cantidad=Sum('cantidad_base', filter=Q(naturaleza='ENTRADA')),
+        entradas_valor=Sum('_valor', filter=Q(naturaleza='ENTRADA')),
+        salidas_cantidad=Sum('cantidad_base', filter=Q(naturaleza='SALIDA')),
+        salidas_valor=Sum('_valor', filter=Q(naturaleza='SALIDA')),
+        ajuste_suma=Sum('_ajuste', filter=Q(naturaleza='AJUSTE_VALOR', _ajuste__gte=0)),
+        ajuste_resta=Sum('_ajuste', filter=Q(naturaleza='AJUSTE_VALOR', _ajuste__lt=0)),
+        registros=Count('id'),
+    )
+    t = {k: (v if v is not None else DECIMAL_ZERO) for k, v in totales.items()}
+
+    productos = Producto.objects.in_bulk(orden_productos)
+    saldos_iniciales = []
+    for prod_id in orden_productos:
+        ini = iniciales[prod_id]
+        prod = productos.get(prod_id)
+        saldos_iniciales.append({
+            'producto_id': prod_id,
+            'producto_codigo': prod.codigo_interno if prod else '',
+            'cantidad': q8(ini['cantidad']),
+            'cpp': q8(ini['cpp']) if ini['cpp'] is not None else None,
+            'valor': q8(ini['valor']),
+        })
+    cpp_final = finales[orden_productos[0]]['cpp'] if len(orden_productos) == 1 else None
+
+    resumen = {
+        'total_entradas_cantidad': q8(t['entradas_cantidad']),
+        'total_entradas_valor': q8(t['entradas_valor'] + t['ajuste_suma']),
+        'total_salidas_cantidad': q8(t['salidas_cantidad']),
+        'total_salidas_valor': q8(t['salidas_valor'] - t['ajuste_resta']),
+        'saldo_inicial_cantidad': q8(sum((e['cantidad'] for e in iniciales.values()), DECIMAL_ZERO)),
+        'saldo_inicial_valor': q8(sum((e['valor'] for e in iniciales.values()), DECIMAL_ZERO)),
+        'saldo_final_cantidad': q8(sum((e['cantidad'] for e in finales.values()), DECIMAL_ZERO)),
+        'cpp_final': q8(cpp_final) if cpp_final is not None else None,
+        'saldo_final_valor': q8(sum((e['valor'] for e in finales.values()), DECIMAL_ZERO)),
+        'total_registros': int(t['registros']),
+        'ambito_saldo': ambito_saldo,
+    }
+
+    return {
+        'empresa_id': empresa_id,
+        'filtros': {
+            'producto_id': producto_id,
+            'periodo_id': periodo_id,
+            'almacen_id': None,
+            'tipo_operacion_id': tipo_operacion_id,
+            'fecha_desde': fecha_desde,
+            'fecha_hasta': fecha_hasta,
+        },
+        'resumen': resumen,
+        'saldos_iniciales': saldos_iniciales,
+        'movimientos': _FilasPorPagina(visibles, construir),
+    }
+
+
 def consultar_kardex_valorizado(
     empresa_id: int,
     producto_id: int = None,
@@ -133,11 +366,17 @@ def consultar_kardex_valorizado(
     fecha_desde: str = None,
     fecha_hasta: str = None,
     ocultar_revertidos: bool = False,
+    paginado: bool = False,
 ):
     """
     Consulta oficial del Kardex Valorizado bajo el orden cronológico estricto del motor:
     (fecha_movimiento, prioridad_dia, secuencia, id).
     Aplica filtros oficiales y calcula totales de entradas, salidas y saldos.
+
+    `paginado=True` (consulta por páginas desde la pantalla): sin filtro de almacén, las filas se
+    piden a la base de datos por página y el saldo de cada una sale de la valorización guardada por
+    el motor; el resumen se calcula con agregados SQL. El resultado es el mismo que el recorrido
+    completo, pero ya no se procesan todos los movimientos en cada página.
     """
     # CON-014: el saldo valorizado de cada fila es el valor contable real acumulado por el
     # motor (ValorizacionMovimiento.saldo_*_empresa), no cantidad × CPP. El motor valoriza
@@ -203,6 +442,13 @@ def consultar_kardex_valorizado(
 
     # Orden cronológico oficial del motor Kardex
     ventana = ventana.order_by('fecha_movimiento', 'prioridad_dia', 'secuencia', 'id')
+
+    if paginado and not almacen_id and not ventana.filter(valorizacion__isnull=True).exists():
+        return _consulta_por_paginas(
+            empresa_id=empresa_id, ventana=ventana, pareja=pareja, producto_id=producto_id,
+            periodo_id=periodo_id, tipo_operacion_id=tipo_operacion_id, fecha_desde=fecha_desde,
+            fecha_hasta=fecha_hasta, inicio=inicio, ambito_saldo=ambito_saldo,
+        )
 
     filas = []
     total_entradas_cant = DECIMAL_ZERO
@@ -272,79 +518,13 @@ def consultar_kardex_valorizado(
         if tipo_operacion_id and mov.tipo_operacion_id != int(tipo_operacion_id):
             continue
 
-        val_costo = val.costo_unitario_pen if (val and val.costo_unitario_pen is not None) else None
-        val_total = val.valor_movimiento_pen if (val and val.valor_movimiento_pen is not None) else None
-
-        doc_ref = obtener_documento_referencia(mov)
-        tipo_op_cod = (mov.tipo_operacion.codigo_sunat or mov.tipo_operacion.codigo_interno) if mov.tipo_operacion else ''
-        tipo_op_desc = mov.tipo_operacion.descripcion if mov.tipo_operacion else ''
-        almacen_cod = mov.almacen.codigo if mov.almacen else ''
-        almacen_nom = mov.almacen.nombre if mov.almacen else ''
-
-        entrada_cant = None
-        entrada_costo = None
-        entrada_val = None
-        salida_cant = None
-        salida_costo = None
-        salida_val = None
-
-        if mov.naturaleza == 'ENTRADA':
-            entrada_cant = mov.cantidad_base
-            entrada_costo = val_costo if val_costo is not None else DECIMAL_ZERO
-            entrada_val = val_total if val_total is not None else DECIMAL_ZERO
-            total_entradas_cant += entrada_cant
-            total_entradas_val += entrada_val
-
-        elif mov.naturaleza == 'SALIDA':
-            salida_cant = mov.cantidad_base
-            salida_costo = val_costo if val_costo is not None else DECIMAL_ZERO
-            salida_val = val_total if val_total is not None else DECIMAL_ZERO
-            total_salidas_cant += salida_cant
-            total_salidas_val += salida_val
-
-        elif mov.naturaleza == 'AJUSTE_VALOR':
-            adj = val_total if val_total is not None else (mov.valor_ajuste_pen or DECIMAL_ZERO)
-            if adj >= Decimal('0'):
-                entrada_cant = DECIMAL_ZERO
-                entrada_costo = DECIMAL_ZERO
-                entrada_val = abs(adj)
-                total_entradas_val += entrada_val
-            else:
-                salida_cant = DECIMAL_ZERO
-                salida_costo = DECIMAL_ZERO
-                salida_val = abs(adj)
-                total_salidas_val += salida_val
-
-        fila = {
-            'id': mov.id,
-            'fecha': mov.fecha_movimiento,
-            'documento_referencia': doc_ref,
-            'tipo_operacion_codigo': tipo_op_cod,
-            'tipo_operacion_descripcion': tipo_op_desc,
-            'naturaleza': mov.naturaleza,
-            'almacen_codigo': almacen_cod,
-            'almacen_nombre': almacen_nom,
-            'producto_id': mov.producto_id,
-            'producto_codigo': mov.producto.codigo_interno if mov.producto else '',
-            'producto_descripcion': mov.producto.descripcion if mov.producto else '',
-            'entrada_cantidad': entrada_cant,
-            'entrada_costo_unitario': entrada_costo,
-            'entrada_valor': entrada_val,
-            'salida_cantidad': salida_cant,
-            'salida_costo_unitario': salida_costo,
-            'salida_valor': salida_val,
-            **_saldo_mostrado(estado, pendientes.get(mov.producto_id), por_almacen=bool(almacen_id)),
-            'prioridad_dia': mov.prioridad_dia,
-            'secuencia': mov.secuencia,
-            'es_extorno': mov.es_extorno,
-            'movimiento_extornado_id': mov.movimiento_extornado_id,
-            'operacion_extornada_codigo': (
-                mov.movimiento_extornado.tipo_operacion.codigo_interno
-                if mov.movimiento_extornado_id and mov.movimiento_extornado else None
-            ),
-            'generado_por_motor': mov.generado_por_motor,
-            'creado_en': mov.creado_en,
-        }
+        fila = _fila_kardex(
+            mov, val, _saldo_mostrado(estado, pendientes.get(mov.producto_id), por_almacen=bool(almacen_id)),
+        )
+        total_entradas_cant += fila['entrada_cantidad'] or DECIMAL_ZERO
+        total_entradas_val += fila['entrada_valor'] or DECIMAL_ZERO
+        total_salidas_cant += fila['salida_cantidad'] or DECIMAL_ZERO
+        total_salidas_val += fila['salida_valor'] or DECIMAL_ZERO
         filas.append(fila)
 
     # Saldos de arranque y finales por producto (los finales incluyen los movimientos

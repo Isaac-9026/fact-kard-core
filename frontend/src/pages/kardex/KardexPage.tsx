@@ -174,14 +174,18 @@ export const KardexPage: React.FC = () => {
   };
 
   const handleLimpiarFiltros = () => {
+    // Limpiar vuelve al período por defecto (el último abierto), no a todo el historial:
+    // con años completos importados, "Todos los períodos" es la consulta más pesada.
+    const inicial = periodoInicialKardex(periodos, null);
     setProductoId('');
-    setPeriodoId('');
+    setPeriodoId(inicial);
     setAlmacenId('');
     setTipoOperacionId('');
     setFechaDesde('');
     setFechaHasta('');
     setOcultarRevertidos(true);
-    void cargarKardex({ ocultar_revertidos: '1' });
+    guardarPeriodo(empresaActiva?.id, inicial);
+    void cargarKardex({ periodo_id: inicial ? Number(inicial) : undefined, ocultar_revertidos: '1' });
   };
 
   const productoSeleccionado = useMemo(() => {
