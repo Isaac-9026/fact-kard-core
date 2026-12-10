@@ -1,6 +1,6 @@
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from django.db.models import Count, DecimalField, Q, Sum, Value
+from django.db.models import Count, DecimalField, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 
 from apps.kardex.models import Movimiento
@@ -209,19 +209,33 @@ class _FilasPorPagina:
         return self.count()
 
     def __getitem__(self, indice):
-        if isinstance(indice, slice):
-            return [self._construir(mov) for mov in self._consulta[indice]]
-        return self._construir(self._consulta[indice])
+        if not isinstance(indice, slice):
+            return self[indice:indice + 1][0]
+        # Dos pasos: el salto (OFFSET) se hace solo sobre ids, por el índice y sin uniones; luego
+        # se traen completas únicamente las filas de la página. Así la última página cuesta lo
+        # mismo que la primera (antes Postgres armaba con todas sus uniones las filas saltadas).
+        ids = list(self._consulta.values_list('id', flat=True)[indice])
+        movimientos = self._consulta.order_by().in_bulk(ids)
+        return [self._construir(movimientos[pk]) for pk in ids]
 
     def __iter__(self):
         for mov in self._consulta.iterator(chunk_size=2000):
             yield self._construir(mov)
 
 
-def _ultimo_estado_por_producto(consulta, *, ultimo=True):
-    """Estado (cantidad, cpp, valor) del último (o primer) movimiento de cada producto (DISTINCT ON)."""
+def _ultimo_estado_por_producto(empresa_id, consulta, *, ultimo=True, producto_id=None):
+    """
+    Estado (cantidad, cpp, valor) y clave de orden del último (o primer) movimiento de cada
+    producto dentro de `consulta`. Una subconsulta por producto con LIMIT 1 usa el índice
+    (empresa, producto, fecha, prioridad, secuencia, id): no recorre todos los movimientos.
+    """
     orden = [f'-{c}' for c in ORDEN_MOTOR] if ultimo else list(ORDEN_MOTOR)
-    filas = consulta.order_by('producto_id', *orden).distinct('producto_id').values_list(
+    productos = Producto.objects.filter(empresa_id=empresa_id)
+    if producto_id:
+        productos = productos.filter(pk=producto_id)
+    sub = consulta.filter(producto_id=OuterRef('pk')).order_by(*orden).values('id')[:1]
+    ids = [i for i in productos.annotate(_mov=Subquery(sub)).values_list('_mov', flat=True) if i is not None]
+    filas = Movimiento.objects.filter(pk__in=ids).values_list(
         'producto_id', 'valorizacion__id', 'valorizacion__saldo_cantidad_empresa',
         'valorizacion__cpp_empresa', 'valorizacion__saldo_valor_empresa', *ORDEN_MOTOR,
     )
@@ -245,10 +259,12 @@ def _consulta_por_paginas(*, empresa_id, ventana, pareja, producto_id, periodo_i
         base = Movimiento.objects.filter(empresa_id=empresa_id, fecha_movimiento__lt=inicio)
         if producto_id:
             base = base.filter(producto_id=producto_id)
-        previos = {pid: est for pid, (est, _) in _ultimo_estado_por_producto(base).items()}
+        previos = {
+            pid: est for pid, (est, _) in _ultimo_estado_por_producto(empresa_id, base, producto_id=producto_id).items()
+        }
 
-    finales_ventana = _ultimo_estado_por_producto(ventana)
-    primeros = _ultimo_estado_por_producto(ventana, ultimo=False)
+    finales_ventana = _ultimo_estado_por_producto(empresa_id, ventana, producto_id=producto_id)
+    primeros = _ultimo_estado_por_producto(empresa_id, ventana, ultimo=False, producto_id=producto_id)
 
     # Mismo orden de productos que el recorrido: filtro, previos por id y luego por primera aparición.
     orden_productos = []
