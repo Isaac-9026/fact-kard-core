@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CONFIG_VISTAS, TABS_COMPROBANTES, claseDeTab, claseInicialNuevo, filtrosApiDocumentos, queryConTab, tabDesdeQuery,
-  tiposComprobanteDeVista, ventaImportadaSinPrecio, excluirAnulados, mensajeAnulado,
+  tiposComprobanteDeVista, excluirAnulados, mensajeAnulado, etiquetaPrecioVenta, importeComprobante, lineaSinPrecioVenta, SIN_IMPORTE,
 } from './vistaDocumentos.ts';
 
 const usuario = { periodo: 3, estado: 'CONFIRMADO', search: 'F001' };
@@ -66,13 +66,19 @@ test('paginación con pestañas: cambiar Todos → Compras → Ventas vuelve a l
   assert.equal(paginaVigente(enCompras, clave('COMPRA')), 2);
 });
 
-test('aviso solo para ventas importadas por Excel sin precio de venta', () => {
-  const linea = (precio: string, extra = {}) => ({ precio_unitario: precio, es_bonificacion: false, ...extra });
-  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'VENTA', detalles: [linea('0.00000000')] }), true);
-  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'VENTA', detalles: [linea('15.00')] }), false);
-  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'COMPRA', detalles: [linea('0')] }), false);
-  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'MANUAL', clase: 'VENTA', detalles: [linea('0')] }), false);
-  assert.equal(ventaImportadaSinPrecio({ origen_captura: 'IMPORTACION', clase: 'VENTA', detalles: [linea('0', { es_bonificacion: true })] }), false);
+test('venta sin precio o con precio incompleto: etiqueta y «—» en los importes; 0.00 explícito se conserva', () => {
+  const fmt = (v: string | number | null | undefined) => Number(v ?? 0).toFixed(2);
+  assert.equal(etiquetaPrecioVenta('SIN_PRECIO'), 'Sin precio de venta');
+  assert.equal(etiquetaPrecioVenta('PRECIO_INCOMPLETO'), 'Precio incompleto');
+  assert.equal(etiquetaPrecioVenta(null), null);
+  assert.equal(importeComprobante({ estado_precio_venta: 'SIN_PRECIO' }, '0.00', fmt), SIN_IMPORTE);
+  assert.equal(importeComprobante({ estado_precio_venta: 'PRECIO_INCOMPLETO' }, '23.60', fmt), SIN_IMPORTE);
+  assert.equal(importeComprobante({ estado_precio_venta: null }, '0', fmt), '0.00');      // cero explícito
+  assert.equal(importeComprobante({}, '118.00', fmt), '118.00');                         // compras y manuales
+  assert.equal(lineaSinPrecioVenta({ precio_venta_informado: false }), true);
+  assert.equal(lineaSinPrecioVenta({ precio_venta_informado: true }), false);
+  assert.equal(lineaSinPrecioVenta({ precio_venta_informado: null }), false);
+  assert.equal(lineaSinPrecioVenta({}), false);
 });
 
 test('anulados ocultos por defecto; un estado elegido o «Mostrar anulados» los muestra', () => {

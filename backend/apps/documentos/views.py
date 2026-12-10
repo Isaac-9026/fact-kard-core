@@ -86,7 +86,14 @@ class DocumentoListCreateView(generics.ListCreateAPIView):
             campos_select.append('emision_electronica')
         qs = Documento.objects.filter(empresa_id=empresa_id).select_related(
             *campos_select
-        ).annotate(num_detalles=Count('detalles', filter=Q(detalles__revertida_en__isnull=True)))
+        ).annotate(
+            num_detalles=Count('detalles', filter=Q(detalles__revertida_en__isnull=True)),
+            # Ventas importadas: líneas activas sin precio / con precio informado (estado_precio_venta).
+            lineas_sin_precio=Count('detalles', filter=Q(
+                detalles__revertida_en__isnull=True, detalles__precio_venta_informado=False)),
+            lineas_con_precio=Count('detalles', filter=Q(
+                detalles__revertida_en__isnull=True, detalles__precio_venta_informado=True)),
+        )
 
         clase = self.request.query_params.get('clase')
         if clase:

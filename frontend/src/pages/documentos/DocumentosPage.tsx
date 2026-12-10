@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   CONFIG_VISTAS, TABS_COMPROBANTES, claseDeTab, claseInicialNuevo, filtrosApiDocumentos, queryConTab, tabDesdeQuery,
-  tiposComprobanteDeVista, ventaImportadaSinPrecio, excluirAnulados, mensajeAnulado, type TabComprobantes, type VistaDocumentos,
+  tiposComprobanteDeVista, excluirAnulados, mensajeAnulado, etiquetaPrecioVenta, importeComprobante, lineaSinPrecioVenta,
+  MENSAJE_SIN_PRECIO_VENTA, SIN_IMPORTE, type TabComprobantes, type VistaDocumentos,
 } from '../../utils/vistaDocumentos'
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import {
@@ -1100,6 +1101,11 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                           </span>
                           {doc.es_nota && <Badge variant="warning" size="sm">NOTA</Badge>}
                         </div>
+                        {etiquetaPrecioVenta(doc.estado_precio_venta) && (
+                          <span className="mt-0.5 block text-xs font-semibold text-amber-700" data-testid="estado-precio-venta">
+                            {etiquetaPrecioVenta(doc.estado_precio_venta)}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className="text-center font-mono tabular-nums whitespace-nowrap text-slate-700">
                         {doc.fecha_emision}
@@ -1125,13 +1131,13 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                         </div>
                       </TableCell>
                       <TableCell numeric className="font-medium text-slate-800 whitespace-nowrap">
-                        {formatearDecimal(doc.subtotal)}
+                        {importeComprobante(doc, doc.subtotal, formatearDecimal)}
                       </TableCell>
                       <TableCell numeric className="text-slate-600 whitespace-nowrap">
-                        {formatearDecimal(doc.igv)}
+                        {importeComprobante(doc, doc.igv, formatearDecimal)}
                       </TableCell>
                       <TableCell numeric className="font-bold text-slate-950 text-sm whitespace-nowrap">
-                        {formatearDecimal(doc.total)}
+                        {importeComprobante(doc, doc.total, formatearDecimal)}
                       </TableCell>
                       <TableCell className="text-center whitespace-nowrap">
                         <Badge variant={revVariant} size="sm" dot>
@@ -1748,15 +1754,22 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
               <div>
                 <span className="text-slate-600 font-medium block">Moneda / Total:</span>
                 <strong className="font-mono text-slate-900 text-sm">
-                  {modalDetalleDocumento.moneda_codigo} {formatearDecimal(modalDetalleDocumento.total)}
+                  {modalDetalleDocumento.moneda_codigo} {importeComprobante(modalDetalleDocumento, modalDetalleDocumento.total, formatearDecimal)}
                 </strong>
+                {etiquetaPrecioVenta(modalDetalleDocumento.estado_precio_venta) && (
+                  <span className="block text-xs font-semibold text-amber-700">
+                    {etiquetaPrecioVenta(modalDetalleDocumento.estado_precio_venta)}
+                  </span>
+                )}
               </div>
             </div>
 
-            {ventaImportadaSinPrecio(modalDetalleDocumento) && (
+            {modalDetalleDocumento.estado_precio_venta && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="aviso-venta-sin-precio">
-                <strong>Importado desde Excel sin precio de venta.</strong> El archivo del estudio solo traía cantidades y costos:
-                el Kardex está valorizado al costo, pero el importe de venta queda en 0.00.
+                <strong>{etiquetaPrecioVenta(modalDetalleDocumento.estado_precio_venta)}.</strong> {MENSAJE_SIN_PRECIO_VENTA}
+                {modalDetalleDocumento.estado_precio_venta === 'PRECIO_INCOMPLETO' && (
+                  <> Las líneas marcadas no traían precio; por eso no se muestra el total de la factura.</>
+                )}
               </div>
             )}
 
@@ -1778,16 +1791,21 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                     <TableRow key={det.id}>
                       <TableCell className="font-semibold text-slate-800">
                         {det.producto_codigo} — {det.producto_descripcion}
+                        {lineaSinPrecioVenta(det) && (
+                          <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800" data-testid="linea-sin-precio">
+                            Sin precio de venta
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell>{det.almacen_nombre || det.almacen}</TableCell>
                       <TableCell numeric className="font-bold">
                         {formatearDecimal(det.cantidad_original, { min: 2, max: 8 })}
                       </TableCell>
                       <TableCell numeric>
-                        {formatearDecimal(det.precio_unitario, { min: 4, max: 8 })}
+                        {lineaSinPrecioVenta(det) ? SIN_IMPORTE : formatearDecimal(det.precio_unitario, { min: 4, max: 8 })}
                       </TableCell>
                       <TableCell numeric>
-                        {formatearDecimal(det.igv)}
+                        {lineaSinPrecioVenta(det) ? SIN_IMPORTE : formatearDecimal(det.igv)}
                         {det.afectacion_igv && det.afectacion_igv !== 'GRAVADO' && (
                           <span className="ml-1 text-xs text-slate-600 font-medium">{det.afectacion_igv}</span>
                         )}
@@ -1804,7 +1822,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                         )}
                       </TableCell>
                       <TableCell numeric className="font-bold text-slate-900">
-                        {formatearDecimal(importeLinea(det.cantidad_original, det.precio_unitario))}
+                        {lineaSinPrecioVenta(det) ? SIN_IMPORTE : formatearDecimal(importeLinea(det.cantidad_original, det.precio_unitario))}
                       </TableCell>
                     </TableRow>
                   ))}

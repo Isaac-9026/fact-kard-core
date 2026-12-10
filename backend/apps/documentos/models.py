@@ -263,6 +263,10 @@ class DocumentoDetalle(models.Model):
     # Importación Excel: costo que traía el archivo, para compararlo con el CPP del sistema.
     costo_unitario_importado = models.DecimalField(max_digits=20, decimal_places=8, null=True, blank=True)
     costo_total_importado = models.DecimalField(max_digits=20, decimal_places=8, null=True, blank=True)
+    # Venta importada desde Excel: True si el archivo informaba el precio de venta (incluso 0),
+    # False si faltaba (la línea se grabó con precio 0 pero el importe vendido es desconocido).
+    # NULL en todo lo demás: compras, registro manual, captura e importaciones anteriores sin verificar.
+    precio_venta_informado = models.BooleanField(null=True, blank=True)
     # «Completar comprobante»: lote de importación que agregó esta línea a un comprobante ya
     # registrado (NULL en las líneas creadas junto con el comprobante). Si ese lote se anula, la
     # línea no se borra (sus movimientos son inalterables): se extorna y queda marcada revertida.

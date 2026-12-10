@@ -750,6 +750,7 @@ def _crear_documento_impl(
             detalle_origen=detalle_origen,
             costo_unitario_importado=linea_data.get('costo_unitario_importado'),
             costo_total_importado=linea_data.get('costo_total_importado'),
+            precio_venta_informado=linea_data.get('precio_venta_informado'),
         ))
 
         subtotal_acum += (precio_unitario * cantidad_original)

@@ -111,6 +111,16 @@ def _nombre(documento):
     return f'{documento.serie_normalizada}-{documento.numero_normalizado}'
 
 
+def precio_venta_informado(linea):
+    """
+    Venta (operación 01): True si el Excel traía el precio unitario, aunque sea 0; False si faltaba
+    (la línea se graba con precio 0 y el importe vendido queda desconocido). None en otras operaciones.
+    """
+    if linea.operacion != '01':
+        return None
+    return linea.precio_unitario is not None
+
+
 def _completar_comprobante(*, empresa_id, usuario, lote, existente_id, lineas, ctx, almacen, tipos_operacion):
     """
     Agrega a un comprobante ya confirmado solo las líneas que le faltan. Revalida todo con el
@@ -181,6 +191,7 @@ def _completar_comprobante(*, empresa_id, usuario, lote, existente_id, lineas, c
             porcentaje_credito_fiscal_aplicado=porcentaje_cf, costo_unitario_pen=costo_pen,
             afectacion_igv=afectacion, codigo_afectacion_igv=codigo_afectacion,
             costo_unitario_importado=l.costo_unitario, costo_total_importado=l.costo_total,
+            precio_venta_informado=precio_venta_informado(l),
             importacion_lote=lote,
         )
         if detalle.afecta_kardex_aplicado:
@@ -359,6 +370,7 @@ def confirmar_importacion_kardex(*, empresa_id, usuario, archivos, almacen_id=No
                                 'linea': i + 1,
                                 'costo_unitario_importado': l.costo_unitario,
                                 'costo_total_importado': l.costo_total,
+                                'precio_venta_informado': precio_venta_informado(l),
                             })
 
                         if documento_origen is not None:

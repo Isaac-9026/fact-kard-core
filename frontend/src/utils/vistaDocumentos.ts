@@ -89,20 +89,31 @@ export const queryConTab = (actual: string | URLSearchParams, tab: TabComprobant
  */
 export const claseInicialNuevo = (tab: TabComprobantes, actual: ClaseVista): ClaseVista => claseDeTab(tab) ?? actual;
 
-const esCeroTexto = (valor: string | number | null | undefined): boolean =>
-  valor === null || valor === undefined || valor === '' || /^-?0*(\.0*)?$/.test(String(valor).trim());
+/** Venta importada desde Excel: todas sus líneas sin precio de venta o solo algunas. */
+export type EstadoPrecioVenta = 'SIN_PRECIO' | 'PRECIO_INCOMPLETO';
+
+export const SIN_IMPORTE = '—';
+
+export const MENSAJE_SIN_PRECIO_VENTA =
+  'El Excel contiene el costo de salida del inventario. Para calcular el importe vendido se necesita el precio unitario de venta.';
+
+/** Etiqueta de la venta según el dato guardado por el importador (null: se muestra normal). */
+export const etiquetaPrecioVenta = (estado: EstadoPrecioVenta | null | undefined): string | null =>
+  estado === 'SIN_PRECIO' ? 'Sin precio de venta' : estado === 'PRECIO_INCOMPLETO' ? 'Precio incompleto' : null;
 
 /**
- * Venta migrada desde el Excel del estudio (Kardex por producto) sin precio de venta: el archivo solo
- * traía cantidades y costos. El Kardex está valorizado al costo; el importe de venta queda en 0.00.
+ * Base, IGV y Total del comprobante: con precio faltante (total o parcial) se muestra «—» en vez de
+ * un importe que haría creer que el cliente pagó 0 o solo una parte. Un 0.00 informado se muestra tal cual.
  */
-export const ventaImportadaSinPrecio = (doc: {
-  origen_captura?: string;
-  clase?: string;
-  detalles?: { precio_unitario?: string | number | null; es_bonificacion?: boolean }[];
-}): boolean =>
-  doc.origen_captura === 'IMPORTACION' && doc.clase === 'VENTA'
-  && (doc.detalles ?? []).some((d) => !d.es_bonificacion && esCeroTexto(d.precio_unitario));
+export const importeComprobante = (
+  doc: { estado_precio_venta?: EstadoPrecioVenta | null },
+  valor: string | number | null | undefined,
+  formatear: (v: string | number | null | undefined) => string,
+): string => (doc.estado_precio_venta ? SIN_IMPORTE : formatear(valor));
+
+/** Línea de venta importada cuyo Excel no traía precio (false); null/undefined/true se muestran normal. */
+export const lineaSinPrecioVenta = (det: { precio_venta_informado?: boolean | null }): boolean =>
+  det.precio_venta_informado === false;
 
 /**
  * Los anulados se ocultan por defecto. Se muestran si el usuario marca «Mostrar anulados» o si

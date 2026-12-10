@@ -9,6 +9,21 @@ from apps.documentos.models import (
 from apps.documentos.services import crear_documento
 
 
+SIN_PRECIO = 'SIN_PRECIO'
+PRECIO_INCOMPLETO = 'PRECIO_INCOMPLETO'
+
+
+def estado_precio_venta(sin_precio: int, con_precio: int):
+    """
+    Presentación de una venta importada según sus líneas activas con el dato verificado:
+    todas sin precio → SIN_PRECIO; algunas → PRECIO_INCOMPLETO; ninguna (o sin verificar) → None.
+    Solo cambia cómo se muestra el comprobante: los importes guardados y el Kardex no se tocan.
+    """
+    if not sin_precio:
+        return None
+    return PRECIO_INCOMPLETO if con_precio else SIN_PRECIO
+
+
 class DocumentoDetalleSerializer(serializers.ModelSerializer):
     producto_codigo = serializers.ReadOnlyField(source='producto.codigo_interno')
     producto_descripcion = serializers.ReadOnlyField(source='producto.descripcion')
@@ -69,10 +84,12 @@ class DocumentoDetalleSerializer(serializers.ModelSerializer):
             'tipo_operacion_naturaleza',
             'cantidad_devuelta',
             'cantidad_disponible_devolucion',
+            'precio_venta_informado',
         ]
         read_only_fields = [
             'id',
             'afecta_kardex_aplicado',
+            'precio_venta_informado',
             'factor_conversion',
             'cantidad_base',
             'porcentaje_credito_fiscal_aplicado',
@@ -93,6 +110,17 @@ class DocumentoListSerializer(serializers.ModelSerializer):
     revisado_por_username = serializers.ReadOnlyField(source='revisado_por.username')
     detalles_count = serializers.SerializerMethodField()
     emision_electronica_resumen = serializers.SerializerMethodField()
+    estado_precio_venta = serializers.SerializerMethodField()
+
+    def get_estado_precio_venta(self, obj):
+        # Usa las anotaciones del listado (sin N+1); fallback para otros usos.
+        sin = getattr(obj, 'lineas_sin_precio', None)
+        con = getattr(obj, 'lineas_con_precio', None)
+        if sin is None or con is None:
+            activas = obj.detalles.filter(revertida_en__isnull=True)
+            sin = activas.filter(precio_venta_informado=False).count()
+            con = activas.filter(precio_venta_informado=True).count()
+        return estado_precio_venta(sin, con)
 
     def get_detalles_count(self, obj):
         # Bloque 6: usa la anotación del listado (sin N+1); fallback para otros usos.
@@ -151,6 +179,7 @@ class DocumentoListSerializer(serializers.ModelSerializer):
             'fecha_vencimiento',
             'serie_comprobante',
             'emision_electronica_resumen',
+            'estado_precio_venta',
         ]
 
 
@@ -176,6 +205,15 @@ class DocumentoDetailSerializer(serializers.ModelSerializer):
     # Bloque 17A: motivo tributario de la nota (catálogo 09/10).
     motivo_nota_codigo = serializers.ReadOnlyField(source='motivo_nota.codigo')
     motivo_nota_descripcion = serializers.ReadOnlyField(source='motivo_nota.descripcion')
+    estado_precio_venta = serializers.SerializerMethodField()
+
+    def get_estado_precio_venta(self, obj):
+        # Las líneas del detalle ya vienen prefetch y solo activas (vista de detalle).
+        activas = [d for d in obj.detalles.all() if d.revertida_en is None]
+        return estado_precio_venta(
+            sum(1 for d in activas if d.precio_venta_informado is False),
+            sum(1 for d in activas if d.precio_venta_informado is True),
+        )
 
     def get_cuotas(self, obj):
         return DocumentoCuotaSerializer(obj.cuotas.all(), many=True).data
@@ -240,6 +278,7 @@ class DocumentoDetailSerializer(serializers.ModelSerializer):
             'cuotas',
             'pagos',
             'finanzas',
+            'estado_precio_venta',
         ]
 
     def get_documento_origen_comprobante(self, obj):

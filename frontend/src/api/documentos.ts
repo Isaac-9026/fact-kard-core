@@ -37,6 +37,8 @@ export interface DocumentoDetalle {
   /** QA-001: cantidad base ya devuelta por notas confirmadas y la que queda por devolver. */
   cantidad_devuelta?: string;
   cantidad_disponible_devolucion?: string;
+  /** Venta importada: false si el Excel no traía el precio; null si no aplica o no se verificó. */
+  precio_venta_informado?: boolean | null;
 }
 
 export interface Documento {
@@ -82,6 +84,8 @@ export interface Documento {
   confirmado_en?: string | null;
   detalles_count?: number;
   detalles?: DocumentoDetalle[];
+  /** Venta importada sin precio en todas sus líneas activas o solo en algunas (null: normal). */
+  estado_precio_venta?: 'SIN_PRECIO' | 'PRECIO_INCOMPLETO' | null;
   /** Bloque 16 */
   condicion_pago?: CondicionPago;
   fecha_vencimiento?: string | null;
