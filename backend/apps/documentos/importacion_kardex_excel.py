@@ -35,9 +35,13 @@ from apps.documentos.services import MONEDAS_SOPORTADAS, normalizar_numero, norm
 from apps.empresas.models import Empresa, Periodo
 from apps.inventario.models import Producto
 
-MAX_FILAS = 20000
-# Medido en worker en segundo plano (Paso 5): 20,000 filas / 5,807 comprobantes (~215 MB heap tracemalloc);
-# 6000 acota el pico real dentro de mem_limit 384m de `tareas` evitando riesgo OOM en VPS compartido.
+# Un mes con mucho movimiento cabe en un solo archivo (antes 20,000).
+MAX_FILAS = 50000
+# Lo que pesa al confirmar es la cantidad de comprobantes, no de filas. Medido en el worker:
+# 20,000 filas / 5,807 comprobantes → pico ~174 MB; 50,000 filas / 14,497 comprobantes → ~423 MB
+# y más de 8 veces el tiempo. El tope de 6000 comprobantes por importación se mantiene: un Kardex
+# real de 50,000 filas trae ~5,000 comprobantes (datos 2023: ~10 filas por comprobante) y entra;
+# uno con más comprobantes se divide por período.
 MAX_COMPROBANTES_LOTE = 6000
 MAX_ARCHIVOS = 50
 CERO = Decimal('0')

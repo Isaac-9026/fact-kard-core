@@ -112,7 +112,8 @@ services:
       backend:
         condition: service_healthy
     networks: [datos]
-    mem_limit: 384m
+    # 768m: margen para importaciones de hasta 50,000 filas (MAX_FILAS) sin riesgo de OOM.
+    mem_limit: 768m
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/fk-tareas.vivo"]
       interval: 60s
