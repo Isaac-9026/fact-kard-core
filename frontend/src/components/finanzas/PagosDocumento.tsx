@@ -17,6 +17,7 @@ import { esMayorQueCero, formatearDecimal } from '../../utils/decimal'
 import { fechaCalendarioLocal } from '../../utils/date'
 import { mensajesDeErrorApi } from '../../utils/errores'
 import { ETIQUETA_ESTADO_FINANCIERO, errorMontoPago } from '../../utils/finanzas'
+import { SIN_IMPORTE, importePendienteDeDeterminar } from '../../utils/vistaDocumentos'
 
 interface Props {
   documento: Documento
@@ -44,7 +45,11 @@ export function PagosDocumento({ documento, esAdmin, onActualizado }: Props) {
   const [anulandoId, setAnulandoId] = useState<number | null>(null)
   const [motivo, setMotivo] = useState('')
 
-  const puedeRegistrar = esAdmin && documento.estado === 'CONFIRMADO' && Boolean(f) && esMayorQueCero(f?.saldo_pendiente)
+  // Venta importada sin precio (total o parcial): el importe cobrado aún no se conoce, así que no hay
+  // saldo real ni estado financiero que mostrar (el 0.00 guardado haría creer que está «Pagado»).
+  const sinImporte = importePendienteDeDeterminar(documento)
+  const puedeRegistrar = esAdmin && documento.estado === 'CONFIRMADO' && Boolean(f) && !sinImporte
+    && esMayorQueCero(f?.saldo_pendiente)
 
   useEffect(() => {
     if (!esAdmin) return
@@ -116,11 +121,20 @@ export function PagosDocumento({ documento, esAdmin, onActualizado }: Props) {
         </p>
       ) : (
         <dl className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-mono tabular-nums">
-          <div><dt className="text-slate-400">Total</dt><dd className="font-semibold">{moneda} {formatearDecimal(f.total_ajustado)}</dd></div>
+          <div><dt className="text-slate-400">Total</dt><dd className="font-semibold">{sinImporte ? SIN_IMPORTE : `${moneda} ${formatearDecimal(f.total_ajustado)}`}</dd></div>
           <div><dt className="text-slate-400">Pagado</dt><dd className="font-semibold" data-testid="finanzas-pagado">{moneda} {formatearDecimal(f.pagado)}</dd></div>
-          <div><dt className="text-slate-400">Saldo</dt><dd className="font-bold text-slate-900" data-testid="finanzas-saldo">{moneda} {formatearDecimal(f.saldo_pendiente)}</dd></div>
-          <div><dt className="text-slate-400">Vencido</dt><dd className="font-semibold">{moneda} {formatearDecimal(f.monto_vencido)}</dd></div>
-          <div><dt className="text-slate-400 font-sans">Estado</dt><dd data-testid="finanzas-estado"><EstadoFinancieroBadge estado={f.estado_financiero} /></dd></div>
+          <div><dt className="text-slate-400">Saldo</dt><dd className="font-bold text-slate-900" data-testid="finanzas-saldo">{sinImporte ? SIN_IMPORTE : `${moneda} ${formatearDecimal(f.saldo_pendiente)}`}</dd></div>
+          <div><dt className="text-slate-400">Vencido</dt><dd className="font-semibold">{sinImporte ? SIN_IMPORTE : `${moneda} ${formatearDecimal(f.monto_vencido)}`}</dd></div>
+          <div><dt className="text-slate-400 font-sans">Estado</dt><dd data-testid="finanzas-estado">
+            {sinImporte
+              ? <Badge variant="warning" size="sm">Importe pendiente de determinar</Badge>
+              : <EstadoFinancieroBadge estado={f.estado_financiero} />}
+          </dd></div>
+          {sinImporte && (
+            <div className="col-span-2 sm:col-span-5 font-sans text-amber-800" data-testid="finanzas-sin-importe">
+              Falta el precio de venta, por eso no se puede calcular el saldo por cobrar ni registrar cobros.
+            </div>
+          )}
           {(esMayorQueCero(f.total_notas_credito) || esMayorQueCero(f.total_notas_debito)) && (
             <div className="col-span-2 sm:col-span-5 font-sans text-slate-500">
               Total original {formatearDecimal(f.total)} · Notas de crédito −{formatearDecimal(f.total_notas_credito)} · Notas de débito +{formatearDecimal(f.total_notas_debito)}

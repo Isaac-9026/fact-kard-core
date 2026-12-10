@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CONFIG_VISTAS, TABS_COMPROBANTES, claseDeTab, claseInicialNuevo, filtrosApiDocumentos, queryConTab, tabDesdeQuery,
-  tiposComprobanteDeVista, excluirAnulados, mensajeAnulado, etiquetaPrecioVenta, importeComprobante, lineaSinPrecioVenta, SIN_IMPORTE,
+  tiposComprobanteDeVista, excluirAnulados, mensajeAnulado, etiquetaPrecioVenta, importeComprobante, lineaSinPrecioVenta, SIN_IMPORTE, importePendienteDeDeterminar,
 } from './vistaDocumentos.ts';
 
 const usuario = { periodo: 3, estado: 'CONFIRMADO', search: 'F001' };
@@ -79,6 +79,11 @@ test('venta sin precio o con precio incompleto: etiqueta y «—» en los import
   assert.equal(lineaSinPrecioVenta({ precio_venta_informado: true }), false);
   assert.equal(lineaSinPrecioVenta({ precio_venta_informado: null }), false);
   assert.equal(lineaSinPrecioVenta({}), false);
+  // Pagos: «Importe pendiente de determinar» solo cuando falta el precio; el 0.00 explícito sigue normal.
+  assert.equal(importePendienteDeDeterminar({ estado_precio_venta: 'SIN_PRECIO' }), true);
+  assert.equal(importePendienteDeDeterminar({ estado_precio_venta: 'PRECIO_INCOMPLETO' }), true);
+  assert.equal(importePendienteDeDeterminar({ estado_precio_venta: null }), false);
+  assert.equal(importePendienteDeDeterminar({}), false);
 });
 
 test('anulados ocultos por defecto; un estado elegido o «Mostrar anulados» los muestra', () => {

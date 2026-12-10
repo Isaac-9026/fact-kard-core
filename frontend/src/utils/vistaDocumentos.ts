@@ -111,6 +111,10 @@ export const importeComprobante = (
   formatear: (v: string | number | null | undefined) => string,
 ): string => (doc.estado_precio_venta ? SIN_IMPORTE : formatear(valor));
 
+/** Venta con precio faltante (total o parcial): en Pagos no hay total ni saldo que mostrar. */
+export const importePendienteDeDeterminar = (doc: { estado_precio_venta?: EstadoPrecioVenta | null }): boolean =>
+  Boolean(doc.estado_precio_venta);
+
 /** Línea de venta importada cuyo Excel no traía precio (false); null/undefined/true se muestran normal. */
 export const lineaSinPrecioVenta = (det: { precio_venta_informado?: boolean | null }): boolean =>
   det.precio_venta_informado === false;
