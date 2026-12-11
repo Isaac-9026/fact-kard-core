@@ -89,7 +89,6 @@ export const EmpresasPage: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setErrorState] = useState('')
-  const [success, setSuccessState] = useState('')
 
   const setError = useCallback(
     (msg: string) => {
@@ -101,7 +100,6 @@ export const EmpresasPage: React.FC = () => {
 
   const setSuccess = useCallback(
     (msg: string) => {
-      setSuccessState(msg)
       if (msg) toast.success(msg)
     },
     [toast]
@@ -350,16 +348,6 @@ export const EmpresasPage: React.FC = () => {
         >
           <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
           <span className="font-medium leading-relaxed">{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-700 animate-in fade-in"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-          <span className="font-medium leading-relaxed">{success}</span>
         </div>
       )}
 

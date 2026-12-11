@@ -55,7 +55,10 @@ export const ConfirmProvider: React.FC<{ children: ReactNode }> = ({ children })
       {typeof document !== 'undefined' &&
         dialogo &&
         createPortal(
-          <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+          <div
+            data-confirm-dialog="true"
+            className="fixed inset-0 z-[150] flex items-center justify-center p-4"
+          >
             <div
               className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-150"
               onClick={() => cerrar(false)}
