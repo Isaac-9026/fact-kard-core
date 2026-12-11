@@ -437,6 +437,7 @@ class DocumentoCapturaListSerializer(serializers.ModelSerializer):
     total_campos = serializers.SerializerMethodField()
     documento_estado = serializers.SerializerMethodField()
     documento_serie_numero = serializers.SerializerMethodField()
+    estado_operativo = serializers.SerializerMethodField()
 
     class Meta:
         model = DocumentoCaptura
@@ -453,6 +454,7 @@ class DocumentoCapturaListSerializer(serializers.ModelSerializer):
             'subido_por_username',
             'creado_en',
             'total_campos',
+            'estado_operativo',
         ]
         read_only_fields = fields
 
@@ -467,6 +469,14 @@ class DocumentoCapturaListSerializer(serializers.ModelSerializer):
             return f"{obj.documento.serie_normalizada}-{obj.documento.numero_normalizado}"
         return None
 
+    def get_estado_operativo(self, obj):
+        from apps.documentos.captura_services import evaluar_estado_operativo_captura
+        return evaluar_estado_operativo_captura(
+            obj,
+            empresa=self.context.get('empresa'),
+            almacenes_activos=self.context.get('almacenes_activos'),
+        )
+
 
 class DocumentoCapturaDetailSerializer(serializers.ModelSerializer):
     subido_por_username = serializers.ReadOnlyField(source='subido_por.username')
@@ -477,6 +487,7 @@ class DocumentoCapturaDetailSerializer(serializers.ModelSerializer):
     # (apps.inventario.homologacion), en cuanto el XML se sube: proveedor, equivalencia aplicada
     # y líneas pendientes.
     homologacion = serializers.SerializerMethodField()
+    estado_operativo = serializers.SerializerMethodField()
 
     class Meta:
         model = DocumentoCaptura
@@ -494,12 +505,21 @@ class DocumentoCapturaDetailSerializer(serializers.ModelSerializer):
             'creado_en',
             'campos',
             'homologacion',
+            'estado_operativo',
         ]
         read_only_fields = fields
 
     def get_homologacion(self, obj):
         from apps.inventario.homologacion import homologacion_de_captura
         return homologacion_de_captura(obj)
+
+    def get_estado_operativo(self, obj):
+        from apps.documentos.captura_services import evaluar_estado_operativo_captura
+        return evaluar_estado_operativo_captura(
+            obj,
+            empresa=self.context.get('empresa'),
+            almacenes_activos=self.context.get('almacenes_activos'),
+        )
 
     def get_documento_estado(self, obj):
         return obj.documento.estado if obj.documento else None
@@ -529,6 +549,28 @@ class CapturaCampoCorregirSerializer(serializers.Serializer):
 
 class GenerarBorradorSerializer(serializers.Serializer):
     almacen_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+
+
+class CapturaAprobarConfirmarSerializer(serializers.Serializer):
+    captura_id = serializers.IntegerField(min_value=1, required=False)
+    captura_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=False,
+        max_length=100,
+    )
+    almacen_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+
+    def validate(self, attrs):
+        ids = list(attrs.get('captura_ids') or [])
+        cid = attrs.get('captura_id')
+        if cid is not None:
+            ids.append(cid)
+        ids = list(dict.fromkeys(ids))
+        if not ids:
+            raise serializers.ValidationError({'captura_ids': 'Indique al menos un ID de captura para aprobar y confirmar.'})
+        attrs['captura_ids'] = ids
+        return attrs
 
 
 class DocumentoCuotaSerializer(serializers.ModelSerializer):

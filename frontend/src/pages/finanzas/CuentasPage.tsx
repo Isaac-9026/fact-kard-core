@@ -9,6 +9,7 @@ import { obtenerCuentas, type FiltrosCuentas, type RespuestaCuentas } from '../.
 import { getTerceros, type Tercero } from '../../api/inventario'
 import { obtenerPeriodos, type Periodo } from '../../api/periodos'
 import { useAuth } from '../../context/useAuth'
+import { useToast } from '../../context/useToast'
 import { PageHeader } from '../../components/ui/page-header'
 import { Card, CardContent } from '../../components/ui/card'
 import { Button } from '../../components/ui/button'
@@ -27,6 +28,7 @@ interface Props { tipo: 'cobrar' | 'pagar' }
 
 export function CuentasPage({ tipo }: Props) {
   const { empresaActiva, usuario } = useAuth()
+  const toast = useToast()
   const esAdmin = Boolean(usuario?.es_admin_global || empresaActiva?.rol === 'ADMIN')
   const cobrar = tipo === 'cobrar'
   const rol = cobrar ? 'Cliente' : 'Proveedor'
@@ -36,7 +38,14 @@ export function CuentasPage({ tipo }: Props) {
   const [terceros, setTerceros] = useState<Tercero[]>([])
   const [periodos, setPeriodos] = useState<Periodo[]>([])
   const [cargando, setCargando] = useState(false)
-  const [error, setError] = useState<string[] | null>(null)
+  const [error, setErrorState] = useState<string[] | null>(null)
+  const setError = useCallback(
+    (msgs: string[] | null) => {
+      setErrorState(msgs)
+      if (msgs && msgs.length > 0) toast.error(msgs)
+    },
+    [toast]
+  )
   const [detalle, setDetalle] = useState<Documento | null>(null)
 
   const cargar = useCallback(async () => {
@@ -50,7 +59,7 @@ export function CuentasPage({ tipo }: Props) {
     } finally {
       setCargando(false)
     }
-  }, [empresaActiva?.id, tipo, filtros])
+  }, [empresaActiva?.id, tipo, filtros, setError])
 
   useEffect(() => { diferirCarga(cargar) }, [cargar])
 

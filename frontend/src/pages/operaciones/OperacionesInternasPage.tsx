@@ -76,6 +76,8 @@ import { Paginacion } from '../../components/ui/paginacion'
 import { diferirCarga } from '../../utils/efectos'
 import { formatearDecimal } from '../../utils/decimal'
 import { useSoloConsulta } from '../../hooks/useSoloConsulta'
+import { useToast } from '../../context/useToast'
+import { useConfirm } from '../../context/useConfirm'
 
 type TabId = 'saldos' | 'notas'
 const PAGE_SIZE = 25
@@ -170,8 +172,26 @@ export const OperacionesInternasPage = () => {
   const [loading, setLoading] = useState(false)
   const [catalogosLoading, setCatalogosLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
+  const toast = useToast()
+  const confirmar = useConfirm()
+  const [error, setErrorState] = useState('')
+  const [success, setSuccessState] = useState('')
+
+  const setError = useCallback(
+    (msg: string) => {
+      setErrorState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
+
+  const setSuccess = useCallback(
+    (msg: string) => {
+      setSuccessState(msg)
+      if (msg) toast.success(msg)
+    },
+    [toast]
+  )
 
   // Filtros (Default: ACTIVOS oculta anulados de la vista diaria)
   const [saldoFiltros, setSaldoFiltros] = useState({ periodo: '', almacen: '', producto: '', estado: 'ACTIVOS' })
@@ -207,7 +227,14 @@ export const OperacionesInternasPage = () => {
   const [autoConfirmar, setAutoConfirmar] = useState(true)
   const [descargandoPlantilla, setDescargandoPlantilla] = useState(false)
   const [procesandoImportacion, setProcesandoImportacion] = useState(false)
-  const [errorImportacion, setErrorImportacion] = useState<string | null>(null)
+  const [errorImportacion, setErrorImportacionState] = useState<string | null>(null)
+  const setErrorImportacion = useCallback(
+    (msg: string | null) => {
+      setErrorImportacionState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
   const [resultadoImportacion, setResultadoImportacion] = useState<ResultadoImportacionSaldosIniciales | null>(null)
   const [filtroEstadoDiagnostico, setFiltroEstadoDiagnostico] = useState<'TODOS' | 'NUEVO' | 'ACTUALIZAR' | 'ERROR' | 'OMITIDO'>('TODOS')
 
@@ -281,10 +308,10 @@ export const OperacionesInternasPage = () => {
     return mapaStocks.get(`${almacenId}-${productoId}`) ?? 0
   }, [mapaStocks])
 
-  const limpiarMensajes = () => {
+  const limpiarMensajes = useCallback(() => {
     setError('')
     setSuccess('')
-  }
+  }, [setError, setSuccess])
 
   const cerrarFormularios = useCallback(() => {
     setSaldoFormVisible(false)
@@ -340,7 +367,7 @@ export const OperacionesInternasPage = () => {
     } finally {
       if (requestId === requestRef.current) setLoading(false)
     }
-  }, [empresaActiva, filtrosNotaApi, filtrosSaldoApi])
+  }, [empresaActiva, filtrosNotaApi, filtrosSaldoApi, setError])
 
   const empresaId = empresaActiva?.id
 
@@ -385,7 +412,7 @@ export const OperacionesInternasPage = () => {
     return () => {
       ignorar = true
     }
-  }, [cerrarFormularios, empresaId])
+  }, [cerrarFormularios, empresaId, limpiarMensajes, setError])
 
   useEffect(() => {
     diferirCarga(cargarLista)
@@ -636,8 +663,13 @@ export const OperacionesInternasPage = () => {
     nota.detalles.some((linea) => linea.costo_unitario_pen !== null || linea.valor_ajuste_pen !== null)
 
   const confirmarSaldo = async (saldo: SaldoInicial) => {
-    if (!window.confirm(`¿Confirmar el saldo inicial de ${saldo.producto_codigo}? Impactará stock en Kardex.`))
-      return
+    const ok = await confirmar({
+      titulo: `Confirmar saldo inicial ${saldo.producto_codigo}`,
+      descripcion: 'Impactará el stock actual y costo promedio en Kardex.',
+      textoConfirmar: 'Confirmar en Kardex',
+      variante: 'success',
+    })
+    if (!ok) return
     const guardado = await ejecutar(async () => {
       await confirmarSaldoInicial(saldo.id)
     }, 'Saldo inicial confirmado y aplicado al Kardex.')
@@ -645,8 +677,13 @@ export const OperacionesInternasPage = () => {
   }
 
   const confirmarNota = async (nota: NotaInterna) => {
-    if (!window.confirm(`¿Confirmar la nota interna #${nota.id}? Impactará stock y CPP en Kardex.`))
-      return
+    const ok = await confirmar({
+      titulo: `Confirmar nota interna #${nota.id}`,
+      descripcion: 'Impactará el stock y costo promedio ponderado (CPP) en Kardex.',
+      textoConfirmar: 'Confirmar en Kardex',
+      variante: 'success',
+    })
+    if (!ok) return
     const guardado = await ejecutar(async () => {
       await confirmarNotaInterna(nota.id)
     }, `Nota interna #${nota.id} confirmada y aplicada al Kardex.`)

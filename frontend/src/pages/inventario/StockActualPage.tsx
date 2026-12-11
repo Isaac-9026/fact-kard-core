@@ -13,6 +13,7 @@ import {
   Filter,
 } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
 import { obtenerSaldosActuales } from '../../api/kardex';
 import { getAlmacenes, getProductos, type Almacen } from '../../api/inventario';
 import { construirFilasStock, type FilaStock } from '../../utils/stockActual';
@@ -41,7 +42,15 @@ export const StockActualPage: React.FC = () => {
   const [almacenes, setAlmacenes] = useState<Almacen[]>([]);
   const [almacenId, setAlmacenId] = useState('');
   const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+  const [error, setErrorState] = useState<string | null>(null);
+  const setError = useCallback(
+    (msg: string | null) => {
+      setErrorState(msg);
+      if (msg) toast.error(msg);
+    },
+    [toast]
+  );
   const [busqueda, setBusqueda] = useState('');
   const [mostrarSinStock, setMostrarSinStock] = useState(false);
 
@@ -63,7 +72,7 @@ export const StockActualPage: React.FC = () => {
     } finally {
       setCargando(false);
     }
-  }, [empresaId]);
+  }, [empresaId, setError]);
 
   useEffect(() => {
     diferirCarga(cargar);

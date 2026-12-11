@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Modal } from '../../components/ui/modal';
 import { Button } from '../../components/ui/button';
 import { Lock, ShieldCheck, AlertTriangle, Loader2, FileText, Paperclip, X } from 'lucide-react';
+import { useToast } from '../../context/useToast';
 
 interface ModalConfirmarCierreProps {
   abierto: boolean;
@@ -20,6 +21,7 @@ export const ModalConfirmarCierre: React.FC<ModalConfirmarCierreProps> = ({
   onConfirmar,
   onCancelar,
 }) => {
+  const toast = useToast();
   const [archivoPdf, setArchivoPdf] = useState<File | null>(null);
   const [referenciaSustento, setReferenciaSustento] = useState('');
 
@@ -136,7 +138,7 @@ export const ModalConfirmarCierre: React.FC<ModalConfirmarCierreProps> = ({
                 onChange={(e) => {
                   const f = e.target.files?.[0] || null;
                   if (f && !f.name.toLowerCase().endsWith('.pdf')) {
-                    alert('El archivo debe tener extensión .pdf');
+                    toast.error('El archivo debe tener extensión .pdf.');
                     return;
                   }
                   setArchivoPdf(f);

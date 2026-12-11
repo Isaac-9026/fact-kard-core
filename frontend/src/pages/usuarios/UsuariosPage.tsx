@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import {
   Users,
   UserPlus,
@@ -24,18 +24,36 @@ import {
 } from '../../api/usuarios';
 import { obtenerEmpresas, type Empresa } from '../../api/empresas';
 import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
 import { Badge } from '../../components/ui/badge';
 import { Modal } from '../../components/ui/modal';
 import { diferirCarga } from '../../utils/efectos';
 
 export const UsuariosPage: React.FC = () => {
   const { usuario: usuarioSesion } = useAuth();
+  const toast = useToast();
 
   const [usuarios, setUsuarios] = useState<UsuarioEstudio[]>([]);
   const [empresas, setEmpresas] = useState<Empresa[]>([]);
   const [cargando, setCargando] = useState<boolean>(true);
-  const [errorGlobal, setErrorGlobal] = useState<string | null>(null);
-  const [mensajeExito, setMensajeExito] = useState<string | null>(null);
+  const [errorGlobal, setErrorGlobalState] = useState<string | null>(null);
+  const [mensajeExito, setMensajeExitoState] = useState<string | null>(null);
+
+  const setErrorGlobal = useCallback(
+    (msg: string | null) => {
+      setErrorGlobalState(msg);
+      if (msg) toast.error(msg);
+    },
+    [toast]
+  );
+
+  const setMensajeExito = useCallback(
+    (msg: string | null) => {
+      setMensajeExitoState(msg);
+      if (msg) toast.success(msg);
+    },
+    [toast]
+  );
 
   // Filtros
   const [busqueda, setBusqueda] = useState<string>('');
@@ -48,7 +66,14 @@ export const UsuariosPage: React.FC = () => {
   const [modalResetAbierto, setModalResetAbierto] = useState<boolean>(false);
   const [usuarioParaReset, setUsuarioParaReset] = useState<UsuarioEstudio | null>(null);
   const [nuevoPasswordReset, setNuevoPasswordReset] = useState<string>('');
-  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetError, setResetErrorState] = useState<string | null>(null);
+  const setResetError = useCallback(
+    (msg: string | null) => {
+      setResetErrorState(msg);
+      if (msg) toast.error(msg);
+    },
+    [toast]
+  );
   const [resetGuardando, setResetGuardando] = useState<boolean>(false);
 
   // Formulario Usuario (Crear / Editar)
@@ -63,7 +88,7 @@ export const UsuariosPage: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
   const [formGuardando, setFormGuardando] = useState<boolean>(false);
 
-  const cargarDatos = async () => {
+  const cargarDatos = useCallback(async () => {
     try {
       setCargando(true);
       setErrorGlobal(null);
@@ -82,12 +107,12 @@ export const UsuariosPage: React.FC = () => {
     } finally {
       setCargando(false);
     }
-  };
+  }, [setErrorGlobal]);
 
   useEffect(() => {
     // La carga empieza con setCargando(true): se difiere fuera del cuerpo síncrono del efecto.
     diferirCarga(cargarDatos);
-  }, []);
+  }, [cargarDatos]);
 
   const usuariosFiltrados = useMemo(() => {
     return usuarios.filter((u) => {

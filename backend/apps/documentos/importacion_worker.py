@@ -137,7 +137,10 @@ def progreso_para_trabajo(trabajo: ImportacionTrabajo) -> dict | None:
         }
     if trabajo.estado == 'COMPLETADO':
         resumen = trabajo.resumen_json or {}
-        total = int(resumen.get('comprobantes') or resumen.get('comprobantes_anulados') or 1)
+        if trabajo.tipo == 'CAPTURA_LOTE':
+            total = int(resumen.get('total_procesados') or 1)
+        else:
+            total = int(resumen.get('comprobantes') or resumen.get('comprobantes_anulados') or 1)
         return {
             'trabajo_id': trabajo.id,
             'fase': 'COMPLETADO',
@@ -223,6 +226,47 @@ def _revalidar_permisos_trabajo(trabajo: ImportacionTrabajo) -> None:
     ).exists()
     if not es_admin:
         raise ValidationError({'permisos': 'El usuario ya no tiene permisos de Administrador en la empresa.'})
+
+
+def _revalidar_permisos_captura(trabajo: ImportacionTrabajo) -> None:
+    usuario = trabajo.usuario
+    if usuario is None or not getattr(usuario, 'activo', False):
+        raise ValidationError({'permisos': 'El usuario que solicitó el trabajo no existe o está inactivo.'})
+    if not Empresa.objects.filter(pk=trabajo.empresa_id, estado='ACTIVA').exists():
+        raise ValidationError({'permisos': 'La empresa está inactiva; no se pueden procesar capturas.'})
+    if getattr(usuario, 'es_admin_global', False):
+        return
+    pertenece = UsuarioEmpresa.objects.filter(
+        usuario=usuario, empresa_id=trabajo.empresa_id, activo=True,
+    ).exists()
+    if not pertenece:
+        raise ValidationError({'permisos': 'El usuario ya no tiene acceso activo a la empresa.'})
+
+
+def encolar_lote_capturas(*, empresa_id: int, usuario, archivos) -> ImportacionTrabajo:
+    """Persiste archivos mixtos (XML/PDF/Imágenes/ZIP) en staging y encola `ImportacionTrabajo(tipo='CAPTURA_LOTE')`."""
+    if not archivos:
+        raise ValidationError({'archivos': 'Adjunte al menos un comprobante (.xml, .pdf, imagen o .zip).'})
+    pares = [(getattr(a, 'name', 'archivo') or 'archivo', a) for a in archivos]
+
+    with transaction.atomic():
+        trabajo = ImportacionTrabajo.objects.create(
+            empresa_id=empresa_id,
+            usuario=usuario,
+            tipo='CAPTURA_LOTE',
+            estado='EN_COLA',
+        )
+        try:
+            rel_dir, meta = guardar_archivos_staging(trabajo.id, pares)
+            trabajo.staging_dir = rel_dir
+            trabajo.archivos_meta_json = meta
+            trabajo.save(update_fields=['staging_dir', 'archivos_meta_json'])
+        except Exception:
+            limpiar_staging(trabajo)
+            raise
+
+    reportar_progreso(trabajo.id, 'EN_COLA', 0, len(pares), 'Lote de capturas en cola esperando procesamiento...')
+    return trabajo
 
 
 def encolar_confirmacion_importacion(*, empresa_id: int, usuario, archivos, almacen_id=None, proveedores=None) -> ImportacionTrabajo:
@@ -349,7 +393,7 @@ def _construir_callback_progreso(trabajo_id: int):
         ahora = time.monotonic()
         if (
             fase == estado['fase']
-            and fase != 'RECALCULANDO_KARDEX'
+            and fase not in ('RECALCULANDO_KARDEX', 'PROCESANDO_ARCHIVOS')
             and total > 0
             and actual < total
             and (ahora - estado['ultimo_ts']) < 30.0
@@ -377,9 +421,55 @@ def _marcar_error(trabajo_id: int, mensaje: str) -> ImportacionTrabajo:
     return trabajo
 
 
+def _ejecutar_trabajo_captura_lote(trabajo_id: int, empresa_id: int, on_progreso) -> ImportacionTrabajo:
+    """Procesa un lote mixto de capturas fuera de transacción contable larga (permite llamadas HTTP a IA)."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from apps.documentos.captura_services import procesar_lote_capturas_mixto
+
+    trabajo = (
+        ImportacionTrabajo.objects.select_related('usuario')
+        .filter(pk=trabajo_id, empresa_id=empresa_id)
+        .first()
+    )
+    if trabajo is None:
+        raise ImportacionTrabajo.DoesNotExist(f'ImportacionTrabajo #{trabajo_id} no existe.')
+    if trabajo.estado != 'PROCESANDO':
+        return trabajo
+
+    _revalidar_permisos_captura(trabajo)
+    on_progreso('LEYENDO_ARCHIVOS', 'Cargando comprobantes desde staging...', 0, 1)
+    pares = leer_archivos_staging(trabajo)
+    archivos_subidos = [
+        SimpleUploadedFile(nombre, stream.read(), content_type='application/octet-stream')
+        for nombre, stream in pares
+    ]
+
+    resultado = procesar_lote_capturas_mixto(
+        empresa_id=trabajo.empresa_id,
+        usuario=trabajo.usuario,
+        archivos=archivos_subidos,
+        on_progreso=on_progreso,
+    )
+
+    with transaction.atomic():
+        trabajo_upd = ImportacionTrabajo.objects.select_for_update().get(pk=trabajo_id, empresa_id=empresa_id)
+        trabajo_upd.estado = 'COMPLETADO'
+        trabajo_upd.resumen_json = resultado
+        trabajo_upd.error_detalle = ''
+        trabajo_upd.finalizado_en = timezone.now()
+        trabajo_upd.save(update_fields=['estado', 'resumen_json', 'error_detalle', 'finalizado_en'])
+
+    limpiar_staging(trabajo_upd)
+    total_final = int(resultado.get('total_procesados') or 1)
+    reportar_progreso(
+        trabajo_upd.id, 'COMPLETADO', total_final, total_final, 'Lote de capturas procesado correctamente.',
+    )
+    return trabajo_upd
+
+
 def ejecutar_trabajo(trabajo_id: int) -> ImportacionTrabajo:
     """Ejecuta un trabajo reclamado en `PROCESANDO` dentro de una única transacción contable atómica."""
-    cabecera = ImportacionTrabajo.objects.filter(pk=trabajo_id).values('empresa_id').first()
+    cabecera = ImportacionTrabajo.objects.filter(pk=trabajo_id).values('empresa_id', 'tipo').first()
     if not cabecera:
         raise ImportacionTrabajo.DoesNotExist(f'ImportacionTrabajo #{trabajo_id} no existe.')
 
@@ -388,6 +478,9 @@ def ejecutar_trabajo(trabajo_id: int) -> ImportacionTrabajo:
     on_progreso('INICIANDO', 'Iniciando procesamiento...', 0, 1)
 
     try:
+        if cabecera['tipo'] == 'CAPTURA_LOTE':
+            return _ejecutar_trabajo_captura_lote(trabajo_id, empresa_id, on_progreso)
+
         with transaction.atomic():
             adquirir_lock_empresa(empresa_id)
             trabajo = (

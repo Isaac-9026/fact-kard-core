@@ -137,7 +137,7 @@ def tercero_por_documento(*, empresa_id, documento, crear=False, nombre='', clas
         tercero = Tercero.objects.create(
             empresa_id=empresa_id, numero_documento=documento,
             tipo_documento='6' if len(documento) == 11 else '1',
-            razon_social=(nombre or '').strip() or f'{"PROVEEDOR" if clase == "COMPRA" else "CLIENTE"} {documento}',
+            razon_social=((nombre or '').strip() or f'{"PROVEEDOR" if clase == "COMPRA" else "CLIENTE"} {documento}')[:200],
             es_proveedor=clase == 'COMPRA', es_cliente=clase == 'VENTA',
         )
     elif tercero is not None and crear:

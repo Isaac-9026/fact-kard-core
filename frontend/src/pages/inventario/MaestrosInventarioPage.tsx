@@ -28,6 +28,7 @@ import { TIPOS_DOCUMENTO_IDENTIDAD, errorDocumentoIdentidad } from '../../utils/
 import { AFECTACIONES_IGV } from '../../utils/afectacionIgv'
 import { formatearDecimal } from '../../utils/decimal'
 import { descargarBlob } from '../../utils/descargaArchivo'
+import { useToast } from '../../context/useToast'
 
 import {
   createAlmacen,
@@ -160,9 +161,26 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
   const [establecimientos, setEstablecimientos] = useState<Establecimiento[]>([])
   const [loading, setLoading] = useState(false)
   const [catalogosLoading, setCatalogosLoading] = useState(false)
+  const toast = useToast()
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
+  const [error, setErrorState] = useState('')
+  const [success, setSuccessState] = useState('')
+
+  const setError = useCallback(
+    (msg: string) => {
+      setErrorState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
+
+  const setSuccess = useCallback(
+    (msg: string) => {
+      setSuccessState(msg)
+      if (msg) toast.success(msg)
+    },
+    [toast]
+  )
 
   const [productoForm, setProductoForm] = useState(PRODUCTO_INICIAL)
   const [productoEditando, setProductoEditando] = useState<Producto | null>(null)
@@ -192,13 +210,20 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
   const [procesandoImportacion, setProcesandoImportacion] = useState(false)
   const [descargandoPlantilla, setDescargandoPlantilla] = useState(false)
   const [resultadoImportacion, setResultadoImportacion] = useState<ImportarProductosExcelResultado | null>(null)
-  const [errorImportacion, setErrorImportacion] = useState<string | null>(null)
+  const [errorImportacion, setErrorImportacionState] = useState<string | null>(null)
+  const setErrorImportacion = useCallback(
+    (msg: string | null) => {
+      setErrorImportacionState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
   const [filtroEstadoDiagnostico, setFiltroEstadoDiagnostico] = useState<'TODOS' | 'NUEVO' | 'ACTUALIZAR' | 'ERROR'>('TODOS')
 
-  const limpiarMensajes = () => {
+  const limpiarMensajes = useCallback(() => {
     setError('')
     setSuccess('')
-  }
+  }, [setError, setSuccess])
 
   const cerrarProductoForm = () => {
     setProductoFormVisible(false)
@@ -263,7 +288,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
       setEstablecimientos([])
       limpiarMensajes()
     })
-  }, [cerrarFormularios, empresaActiva?.id])
+  }, [cerrarFormularios, empresaActiva?.id, limpiarMensajes])
 
   useEffect(() => {
     if (!empresaActiva) return
@@ -291,7 +316,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
     return () => {
       ignorar = true
     }
-  }, [empresaActiva])
+  }, [empresaActiva, setError])
 
   useEffect(() => {
     if (!empresaActiva) return
@@ -323,7 +348,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
     return () => {
       ignorar = true
     }
-  }, [empresaActiva, search, tab, tipoTercero])
+  }, [empresaActiva, search, setError, tab, tipoTercero])
 
   const ejecutar = async (accion: () => Promise<void>, mensaje: string) => {
     setSaving(true)

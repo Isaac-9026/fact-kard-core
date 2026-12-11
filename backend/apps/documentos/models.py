@@ -543,7 +543,11 @@ class ImportacionTrabajo(models.Model):
     Cola persistente en PostgreSQL para procesar importaciones o anulaciones de lotes en segundo plano.
     REGLA DE SEGURIDAD: `parametros_json` nunca debe almacenar contraseñas ni secretos.
     """
-    TIPOS = (('CONFIRMAR', 'Confirmar importación'), ('ANULAR', 'Anular lote'))
+    TIPOS = (
+        ('CONFIRMAR', 'Confirmar importación'),
+        ('ANULAR', 'Anular lote'),
+        ('CAPTURA_LOTE', 'Procesar lote de capturas'),
+    )
     ESTADOS = (
         ('EN_COLA', 'En cola'),
         ('PROCESANDO', 'Procesando'),
@@ -584,7 +588,7 @@ class ImportacionTrabajo(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(tipo__in=['CONFIRMAR', 'ANULAR']),
+                condition=models.Q(tipo__in=['CONFIRMAR', 'ANULAR', 'CAPTURA_LOTE']),
                 name='chk_imp_trabajo_tipo',
             ),
             models.CheckConstraint(

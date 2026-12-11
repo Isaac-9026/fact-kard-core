@@ -113,3 +113,91 @@ export const pasoActualCaptura = (c: { documento_id?: number | null } | null): n
   if (!c) return 0;
   return c.documento_id ? 5 : 3;
 };
+
+export const EXTENSIONES_LOTE_MIXTO = ['.xml', '.pdf', '.jpg', '.jpeg', '.png', '.tif', '.tiff', '.zip'] as const;
+
+export const acceptCapturaLoteMixto = (): string => EXTENSIONES_LOTE_MIXTO.join(',');
+
+export const validarArchivoLoteMixto = (archivo: { name: string; size: number }): string | null => {
+  const ext = extension(archivo.name);
+  if (!EXTENSIONES_LOTE_MIXTO.includes(ext as (typeof EXTENSIONES_LOTE_MIXTO)[number])) {
+    return `El archivo "${archivo.name}" no es válido. Formatos permitidos: ${EXTENSIONES_LOTE_MIXTO.join(', ')}.`;
+  }
+  if (archivo.size <= 0) return `El archivo "${archivo.name}" está vacío.`;
+  const maxBytes = ext === '.zip' ? CAPTURA_MAX_BYTES * 5 : CAPTURA_MAX_BYTES;
+  const maxMb = ext === '.zip' ? CAPTURA_MAX_MB * 5 : CAPTURA_MAX_MB;
+  if (archivo.size > maxBytes) {
+    return `El archivo "${archivo.name}" supera el máximo permitido (${maxMb} MB).`;
+  }
+  return null;
+};
+
+export const formatearTamanoKB = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes >= 1024 * 1024) {
+    const mbDecimos = Math.round((bytes * 10) / (1024 * 1024));
+    const enteros = Math.floor(mbDecimos / 10);
+    const dec = mbDecimos % 10;
+    return `${enteros}.${dec} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+};
+
+export type SemaforoFiltro =
+  | 'TODOS'
+  | 'LISTO_PARA_CONFIRMAR'
+  | 'PENDIENTE_HOMOLOGACION'
+  | 'REQUIERE_CORRECCION'
+  | 'CONFIRMADO'
+  | 'ANULADO';
+
+export interface CapturaConSemaforo {
+  id: number;
+  tipo: string;
+  documento_serie_numero?: string | null;
+  estado_operativo?: {
+    semaforo: Exclude<SemaforoFiltro, 'TODOS'>;
+    resumen?: {
+      serie_numero?: string;
+      contraparte_documento?: string;
+      contraparte_nombre?: string;
+    };
+  };
+}
+
+export const contarPorSemaforo = (capturas: readonly CapturaConSemaforo[]): Record<SemaforoFiltro, number> => {
+  const conteos: Record<SemaforoFiltro, number> = {
+    TODOS: capturas.length,
+    LISTO_PARA_CONFIRMAR: 0,
+    PENDIENTE_HOMOLOGACION: 0,
+    REQUIERE_CORRECCION: 0,
+    CONFIRMADO: 0,
+    ANULADO: 0,
+  };
+  for (const c of capturas) {
+    const sem = c.estado_operativo?.semaforo ?? 'REQUIERE_CORRECCION';
+    conteos[sem] = (conteos[sem] || 0) + 1;
+  }
+  return conteos;
+};
+
+export const filtrarCapturasBandeja = <T extends CapturaConSemaforo>(
+  capturas: readonly T[],
+  filtroSemaforo: SemaforoFiltro,
+  busqueda: string
+): T[] => {
+  const q = busqueda.trim().toLowerCase();
+  return capturas.filter((c) => {
+    const sem = c.estado_operativo?.semaforo ?? 'REQUIERE_CORRECCION';
+    if (filtroSemaforo !== 'TODOS' && sem !== filtroSemaforo) return false;
+    if (!q) return true;
+    const sn = (c.estado_operativo?.resumen?.serie_numero || c.documento_serie_numero || '').toLowerCase();
+    const doc = (c.estado_operativo?.resumen?.contraparte_documento || '').toLowerCase();
+    const nombre = (c.estado_operativo?.resumen?.contraparte_nombre || '').toLowerCase();
+    const tipo = (c.tipo || '').toLowerCase();
+    return sn.includes(q) || doc.includes(q) || nombre.includes(q) || tipo.includes(q) || `#${c.id}`.includes(q);
+  });
+};
+
+export const esTrabajoCapturaActivo = (trabajo?: { estado?: string } | null): boolean =>
+  trabajo?.estado === 'EN_COLA' || trabajo?.estado === 'PROCESANDO';

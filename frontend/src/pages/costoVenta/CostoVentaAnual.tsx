@@ -4,7 +4,7 @@
  * defecto y se muestra con un botón. Es el mismo cálculo de la hoja «Costo de Venta» del Excel
  * (que conserva sus columnas). Solo consulta: los importes vienen del backend.
  */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Eye, EyeOff, Search } from 'lucide-react'
 import { obtenerCostoVentaAnual, type CostoVentaAnualResponse } from '../../api/costoVenta'
 import type { Periodo } from '../../api/periodos'
@@ -14,6 +14,7 @@ import { Button } from '../../components/ui/button'
 import { Label } from '../../components/ui/label'
 import { Select } from '../../components/ui/select'
 import { AlertaFormulario } from '../../components/ui/alerta-formulario'
+import { useToast } from '../../context/useToast'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { formatearDecimal } from '../../utils/decimal'
 import { mensajesDeErrorApi } from '../../utils/errores'
@@ -33,8 +34,16 @@ export function CostoVentaAnual({ periodos, productos }: { periodos: Periodo[]; 
   const [anio, setAnio] = useState<number | ''>('')
   const [producto, setProducto] = useState<number | ''>('')
   const [datos, setDatos] = useState<CostoVentaAnualResponse | null>(null)
+  const toast = useToast()
   const [cargando, setCargando] = useState(false)
-  const [error, setError] = useState<string[] | null>(null)
+  const [error, setErrorState] = useState<string[] | null>(null)
+  const setError = useCallback(
+    (msgs: string[] | null) => {
+      setErrorState(msgs)
+      if (msgs && msgs.length > 0) toast.error(msgs)
+    },
+    [toast]
+  )
   const [verComparacion, setVerComparacion] = useState(false)
   const textos = textosComparacion(false)
   const anioElegido = anio || anios[0] || ''

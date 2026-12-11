@@ -4,6 +4,7 @@ import {
   AlertCircle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Download, FileSpreadsheet, History, Loader2, Lock, Scale, Upload, XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
 import { getAlmacenes, getTerceros, type Almacen, type Tercero } from '../../api/inventario';
 import {
   anularLoteImportacion, confirmarImportacion, descargarErroresPrevisualizacion, descargarPlantillaEntradasSalidas,
@@ -85,6 +86,7 @@ const Aviso: React.FC<{ tipo: 'error' | 'ok'; children: React.ReactNode }> = ({ 
 );
 
 const NuevaImportacion: React.FC<{ onImportado: () => void }> = ({ onImportado }) => {
+  const toast = useToast();
   const [archivos, setArchivos] = useState<File[]>([]);
   const [almacenes, setAlmacenes] = useState<Almacen[]>([]);
   const [almacenId, setAlmacenId] = useState<number | null>(null);
@@ -100,8 +102,16 @@ const NuevaImportacion: React.FC<{ onImportado: () => void }> = ({ onImportado }
   const [filtro, setFiltro] = useState<FiltroImportacion>('TODOS');
   const [trabajando, setTrabajando] = useState<'' | 'previa' | 'confirmar' | 'plantilla' | 'errores' | 'proveedores'>('');
   const [trabajoConfirmar, setTrabajoConfirmar] = useState<TrabajoImportacion | null>(null);
-  const [errores, setErrores] = useState<string[]>([]);
+  const [errores, setErroresState] = useState<string[]>([]);
   const [resultado, setResultado] = useState<ResultadoImportacion | null>(null);
+
+  const setErrores = useCallback(
+    (msgs: string[]) => {
+      setErroresState(msgs);
+      if (msgs.length > 0) toast.error(msgs, { titulo: 'Error en importación Excel' });
+    },
+    [toast]
+  );
 
   useEffect(() => {
     getAlmacenes().then((lista) => {
@@ -135,7 +145,10 @@ const NuevaImportacion: React.FC<{ onImportado: () => void }> = ({ onImportado }
         setTrabajoConfirmar(actualizado);
         if (actualizado.estado === 'COMPLETADO') {
           const res = resultadoDesdeTrabajo(actualizado);
-          if (res) setResultado(res);
+          if (res) {
+            setResultado(res);
+            toast.success(`Importación completada: ${res.comprobantes} comprobante(s) grabados en Kardex.`);
+          }
           setPrevia(null);
           setComprobantesPagina([]);
           setPaginacion(null);
@@ -157,7 +170,7 @@ const NuevaImportacion: React.FC<{ onImportado: () => void }> = ({ onImportado }
       cancelado = true;
       window.clearInterval(timer);
     };
-  }, [trabajoConfirmarId, onImportado]);
+  }, [trabajoConfirmarId, onImportado, setErrores, toast]);
 
   const elegirArchivos = (lista: FileList | null) => {
     const { validos, rechazados } = archivosXlsx(Array.from(lista ?? []));
@@ -554,6 +567,7 @@ const NuevaImportacion: React.FC<{ onImportado: () => void }> = ({ onImportado }
 };
 
 const LotesImportados: React.FC<{ recarga: number }> = ({ recarga }) => {
+  const toast = useToast();
   const [lotes, setLotes] = useState<LoteImportacion[]>([]);
   const [cargando, setCargando] = useState(true);
   const [anulando, setAnulando] = useState<LoteImportacion | null>(null);
@@ -561,8 +575,24 @@ const LotesImportados: React.FC<{ recarga: number }> = ({ recarga }) => {
   const [motivo, setMotivo] = useState('');
   const [procesando, setProcesando] = useState(false);
   const [trabajoAnular, setTrabajoAnular] = useState<TrabajoImportacion | null>(null);
-  const [errores, setErrores] = useState<string[]>([]);
-  const [exito, setExito] = useState('');
+  const [errores, setErroresState] = useState<string[]>([]);
+  const [exito, setExitoState] = useState('');
+
+  const setErrores = useCallback(
+    (msgs: string[]) => {
+      setErroresState(msgs);
+      if (msgs.length > 0) toast.error(msgs, { titulo: 'Error en lote importado' });
+    },
+    [toast]
+  );
+
+  const setExito = useCallback(
+    (msg: string) => {
+      setExitoState(msg);
+      if (msg) toast.success(msg);
+    },
+    [toast]
+  );
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -579,7 +609,7 @@ const LotesImportados: React.FC<{ recarga: number }> = ({ recarga }) => {
     } finally {
       setCargando(false);
     }
-  }, []);
+  }, [setErrores]);
 
   useEffect(() => { diferirCarga(cargar); }, [cargar, recarga]);
 
@@ -621,7 +651,7 @@ const LotesImportados: React.FC<{ recarga: number }> = ({ recarga }) => {
       cancelado = true;
       window.clearInterval(timer);
     };
-  }, [trabajoAnularId, cargar]);
+  }, [trabajoAnularId, cargar, setErrores, setExito]);
 
   const anular = async () => {
     if (!anulando || procesando) return;

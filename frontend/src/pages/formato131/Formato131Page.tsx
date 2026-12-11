@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { obtenerEstablecimientos, type Establecimiento } from '../../api/empresas';
 import { getProductos, type Producto } from '../../api/inventario';
 import { obtenerPeriodos, type Periodo } from '../../api/periodos';
@@ -12,6 +12,7 @@ import {
   type PilotoResultado,
 } from '../../api/formato131';
 import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
 import {
   FileCheck2,
   FileDown,
@@ -75,9 +76,22 @@ export const Formato131Page: React.FC = () => {
   });
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState('');
+  const toast = useToast();
+  const [error, setErrorState] = useState('');
   // Bloque 13: el aviso dice si falló la consulta o la exportación.
-  const [errorTitulo, setErrorTitulo] = useState('Error al consultar');
+  const [errorTitulo, setErrorTituloState] = useState('Error al consultar');
+  const errorTituloRef = useRef('Error al consultar');
+  const setErrorTitulo = useCallback((titulo: string) => {
+    errorTituloRef.current = titulo;
+    setErrorTituloState(titulo);
+  }, []);
+  const setError = useCallback(
+    (msg: string) => {
+      setErrorState(msg);
+      if (msg) toast.error(msg, { titulo: errorTituloRef.current });
+    },
+    [toast]
+  );
 
   useEffect(() => {
     let active = true;
@@ -94,7 +108,7 @@ export const Formato131Page: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [empresaActiva?.id]);
+  }, [empresaActiva?.id, setError]);
 
   const consultar = async () => {
     setErrorTitulo('Error al consultar');

@@ -13,6 +13,29 @@ export interface CapturaCampo {
   corregido_por_username: string | null;
 }
 
+export type SemaforoCaptura =
+  | 'CONFIRMADO'
+  | 'ANULADO'
+  | 'LISTO_PARA_CONFIRMAR'
+  | 'PENDIENTE_HOMOLOGACION'
+  | 'REQUIERE_CORRECCION';
+
+export interface EstadoOperativoCaptura {
+  semaforo: SemaforoCaptura;
+  puede_confirmar: boolean;
+  pendientes_homologacion: number;
+  motivos: string[];
+  resumen: {
+    serie_numero: string;
+    fecha_emision: string;
+    moneda: string;
+    total: string;
+    clase: 'COMPRA' | 'VENTA' | null;
+    contraparte_documento: string;
+    contraparte_nombre: string;
+  };
+}
+
 export interface DocumentoCaptura {
   id: number;
   tipo: 'XML' | 'PDF' | 'IMAGEN' | 'ESCANER';
@@ -29,6 +52,7 @@ export interface DocumentoCaptura {
   campos?: CapturaCampo[];
   /** QA2-001: homologación de cada línea con la misma regla que el borrador. */
   homologacion?: HomologacionCaptura;
+  estado_operativo?: EstadoOperativoCaptura;
   fue_creado_nuevo?: boolean;
   mensaje?: string;
 }
@@ -323,6 +347,119 @@ export const subirLoteXmlCaptura = async (archivos: File[]): Promise<ResumenLote
   archivos.forEach((f) => formData.append('archivos', f));
   const response = await apiClient.post<ResumenLoteXml>('/documentos/capturas/subir-lote-xml/', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return response.data;
+};
+
+export interface ItemResultadoLoteMixto {
+  nombre_archivo: string;
+  tipo: 'XML' | 'PDF' | 'IMAGEN' | 'ESCANER' | null;
+  estado: 'NUEVO' | 'DUPLICADO_REUTILIZADO' | 'ERROR';
+  captura_id: number | null;
+  serie_numero: string | null;
+  pendientes_homologacion: number | null;
+  semaforo: SemaforoCaptura;
+  detalle: string;
+}
+
+export interface ResumenLoteMixto {
+  total_procesados: number;
+  nuevos: number;
+  duplicados: number;
+  errores: number;
+  ultima_captura_id: number | null;
+  resultados: ItemResultadoLoteMixto[];
+}
+
+export interface ProgresoTrabajoCaptura {
+  trabajo_id: number;
+  fase: string;
+  actual: number;
+  total: number;
+  porcentaje: number;
+  mensaje: string;
+  heartbeat?: string;
+}
+
+export interface TrabajoCapturaLote {
+  id: number;
+  trabajo_id: number;
+  tipo: 'CAPTURA_LOTE';
+  estado: 'EN_COLA' | 'PROCESANDO' | 'COMPLETADO' | 'ERROR';
+  archivos: string[];
+  resumen: ResumenLoteMixto | Record<string, never>;
+  error_detalle: string;
+  progreso: ProgresoTrabajoCaptura | null;
+  creado_en: string;
+  iniciado_en: string | null;
+  finalizado_en: string | null;
+}
+
+export type RespuestaSubirLoteMixto =
+  | ({ modo: 'SINCRONO' } & ResumenLoteMixto)
+  | {
+      modo: 'ASINCRONO';
+      trabajo_id: number;
+      estado: 'EN_COLA' | 'PROCESANDO';
+      trabajo: TrabajoCapturaLote;
+    };
+
+export interface ItemResultadoAprobarConfirmar {
+  captura_id: number;
+  estado: 'CONFIRMADO' | 'ERROR';
+  documento_id: number | null;
+  serie_numero: string | null;
+  detalle: string;
+}
+
+export interface RespuestaAprobarConfirmar {
+  total_solicitados: number;
+  confirmados: number;
+  errores: number;
+  resultados: ItemResultadoAprobarConfirmar[];
+}
+
+/**
+ * Sube un lote unificado (XML, PDF, imágenes, escáner TIFF y ZIP mixtos).
+ * Con >3 PDFs/imágenes o asincrono=true, encola en segundo plano (202 Accepted).
+ */
+export const subirLoteCapturas = async (
+  archivos: File[],
+  asincrono = false
+): Promise<RespuestaSubirLoteMixto> => {
+  const formData = new FormData();
+  archivos.forEach((f) => formData.append('archivos', f));
+  if (asincrono) {
+    formData.append('asincrono', '1');
+  }
+  const response = await apiClient.post<RespuestaSubirLoteMixto>('/documentos/capturas/subir-lote/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return response.data;
+};
+
+export const listarTrabajosCaptura = async (estado?: string): Promise<TrabajoCapturaLote[]> => {
+  const params: Record<string, string> = {};
+  if (estado) params.estado = estado;
+  const response = await apiClient.get<TrabajoCapturaLote[]>('/documentos/capturas/trabajos/', { params });
+  return response.data;
+};
+
+export const obtenerTrabajoCaptura = async (id: number): Promise<TrabajoCapturaLote> => {
+  const response = await apiClient.get<TrabajoCapturaLote>(`/documentos/capturas/trabajos/${id}/`);
+  return response.data;
+};
+
+/**
+ * Aprueba revisión y confirma directamente en Kardex Valorizado (individual o en lote).
+ */
+export const aprobarYConfirmarCapturas = async (
+  capturaIds: number[],
+  almacenId?: number
+): Promise<RespuestaAprobarConfirmar> => {
+  const response = await apiClient.post<RespuestaAprobarConfirmar>('/documentos/capturas/aprobar-confirmar/', {
+    captura_ids: capturaIds,
+    almacen_id: almacenId ?? null,
   });
   return response.data;
 };

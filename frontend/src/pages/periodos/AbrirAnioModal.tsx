@@ -15,6 +15,7 @@ import { Select } from '../../components/ui/select'
 import { Badge } from '../../components/ui/badge'
 import { diferirCarga } from '../../utils/efectos'
 import { mensajesDeErrorApi } from '../../utils/errores'
+import { useToast } from '../../context/useToast'
 import {
   ANIO_MINIMO, alternarMes, anioMaximo, anioValido, elegidosSinIgv, seleccionDesde, seleccionInicial, textoResumen,
 } from '../../utils/abrirAnio'
@@ -25,12 +26,17 @@ export const AbrirAnioModal: React.FC<{
   onClose: () => void
   onAbierto: (resultado: ResultadoAbrirAnio) => void
 }> = ({ onClose, onAbierto }) => {
+  const toast = useToast()
   const [anio, setAnio] = useState<number>(() => new Date().getFullYear())
   const [previa, setPrevia] = useState<VistaPreviaAnio | null>(null)
   const [seleccion, setSeleccion] = useState<number[]>([])
   const [cargando, setCargando] = useState(false)
   const [guardando, setGuardando] = useState(false)
-  const [errores, setErrores] = useState<string[]>([])
+  const [errores, setErroresState] = useState<string[]>([])
+  const setErrores = (msgs: string[]) => {
+    setErroresState(msgs)
+    if (msgs.length > 0) toast.error(msgs, { titulo: 'Error al abrir año' })
+  }
 
   const consultar = async () => {
     if (!anioValido(anio)) {
