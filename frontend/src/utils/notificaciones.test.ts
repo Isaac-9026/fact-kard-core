@@ -2,9 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DURACION_TOAST_MS,
+  agregarAHistorialToast,
   agregarToastALista,
+  contarNoLeidosHistorial,
+  marcarHistorialLeido,
   normalizarMensajesToast,
   removerToastDeLista,
+  type ItemHistorialToast,
   type ItemToast,
 } from './notificaciones.ts';
 
@@ -64,5 +68,42 @@ test('removerToastDeLista: elimina únicamente el id indicado', () => {
   assert.deepEqual(
     removerToastDeLista(items, 10).map((x) => x.id),
     [20]
+  );
+});
+
+test('historial de notificaciones: limita cantidad, deduplica consecutivo, cuenta no leídos y marca leído', () => {
+  let historial: ItemHistorialToast[] = [];
+  historial = agregarAHistorialToast(
+    historial,
+    { id: 1, tipo: 'info', mensajes: ['Lote en cola'], creadoEn: '10:00:01', leido: false },
+    3
+  );
+  historial = agregarAHistorialToast(
+    historial,
+    { id: 2, tipo: 'info', mensajes: ['Lote en cola'], creadoEn: '10:00:05', leido: false },
+    3
+  );
+  assert.equal(historial.length, 1);
+  assert.equal(historial[0].id, 2);
+
+  historial = agregarAHistorialToast(
+    historial,
+    { id: 3, tipo: 'error', titulo: 'Validación', mensajes: ['Falta RUC'], creadoEn: '10:01:00', leido: false },
+    3
+  );
+  assert.deepEqual(contarNoLeidosHistorial(historial), { total: 2, errores: 1 });
+
+  historial = marcarHistorialLeido(historial);
+  assert.deepEqual(contarNoLeidosHistorial(historial), { total: 0, errores: 0 });
+
+  historial = agregarAHistorialToast(
+    historial,
+    { id: 4, tipo: 'success', mensajes: ['Grabado'], creadoEn: '10:02:00', leido: false },
+    2
+  );
+  assert.equal(historial.length, 2);
+  assert.deepEqual(
+    historial.map((h) => h.id),
+    [4, 3]
   );
 });

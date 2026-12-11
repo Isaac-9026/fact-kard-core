@@ -80,6 +80,7 @@ export const AbrirAnioModal: React.FC<{
     <Modal
       isOpen
       onClose={() => { if (!guardando) onClose() }}
+      closeOnBackdrop={false}
       title="Abrir año"
       description="Crea de una vez los meses que faltan, por ejemplo para importar un Excel histórico. El Kardex, el IGV y los cierres siguen siendo mensuales."
       icon={<CalendarPlus className="h-5 w-5" />}

@@ -6,7 +6,6 @@ import {
   KeyRound,
   Pencil,
   ShieldAlert,
-  CheckCircle2,
   AlertCircle,
   Building2,
   Lock,
@@ -37,7 +36,6 @@ export const UsuariosPage: React.FC = () => {
   const [empresas, setEmpresas] = useState<Empresa[]>([]);
   const [cargando, setCargando] = useState<boolean>(true);
   const [errorGlobal, setErrorGlobalState] = useState<string | null>(null);
-  const [mensajeExito, setMensajeExitoState] = useState<string | null>(null);
 
   const setErrorGlobal = useCallback(
     (msg: string | null) => {
@@ -49,7 +47,6 @@ export const UsuariosPage: React.FC = () => {
 
   const setMensajeExito = useCallback(
     (msg: string | null) => {
-      setMensajeExitoState(msg);
       if (msg) toast.success(msg);
     },
     [toast]
@@ -360,12 +357,6 @@ export const UsuariosPage: React.FC = () => {
       </div>
 
       {/* MENSAJES FEEDBACK */}
-      {mensajeExito && (
-        <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-medium">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span>{mensajeExito}</span>
-        </div>
-      )}
       {errorGlobal && (
         <div className="flex items-center gap-2 p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg text-xs font-medium">
           <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
@@ -568,6 +559,7 @@ export const UsuariosPage: React.FC = () => {
       <Modal
         isOpen={modalUsuarioAbierto}
         onClose={() => !formGuardando && setModalUsuarioAbierto(false)}
+        closeOnBackdrop={false}
         title={usuarioEditando ? `Editar Usuario: ${usuarioEditando.username}` : 'Nuevo Usuario del Estudio'}
         description="Configure los datos de acceso y asigne las empresas con sus roles correspondientes."
         maxWidth="2xl"
@@ -764,6 +756,7 @@ export const UsuariosPage: React.FC = () => {
       <Modal
         isOpen={modalResetAbierto}
         onClose={() => !resetGuardando && setModalResetAbierto(false)}
+        closeOnBackdrop={false}
         title="Resetear Contraseña"
         description={
           usuarioParaReset

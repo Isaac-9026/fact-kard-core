@@ -3,15 +3,24 @@ import { createPortal } from 'react-dom';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import {
   DURACION_TOAST_MS,
+  agregarAHistorialToast,
   agregarToastALista,
+  contarNoLeidosHistorial,
+  marcarHistorialLeido,
   normalizarMensajesToast,
   removerToastDeLista,
+  type ItemHistorialToast,
   type ItemToast,
   type OpcionesToast,
   type TipoToast,
 } from '../utils/notificaciones';
 import { mensajesDeErrorApi } from '../utils/errores';
-import { ToastContext, type ToastApi } from './useToast';
+import {
+  ToastContext,
+  ToastHistoryContext,
+  type ToastApi,
+  type ToastHistoryApi,
+} from './useToast';
 
 const ESTILOS_TOAST: Record<
   TipoToast,
@@ -97,6 +106,7 @@ const TarjetaToast: React.FC<{
 
 export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ItemToast[]>([]);
+  const [historial, setHistorial] = useState<ItemHistorialToast[]>([]);
   const seqRef = useRef(1);
 
   const dismiss = useCallback((id: number) => {
@@ -105,6 +115,14 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   const clear = useCallback(() => {
     setToasts([]);
+  }, []);
+
+  const marcarLeido = useCallback(() => {
+    setHistorial((prev) => marcarHistorialLeido(prev));
+  }, []);
+
+  const limpiarHistorial = useCallback(() => {
+    setHistorial([]);
   }, []);
 
   const push = useCallback(
@@ -119,6 +137,11 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         opciones?.duracionMs ??
         (tipo === 'error' && mensajes.length > 1 ? 11000 : DURACION_TOAST_MS[tipo]);
 
+      const ahora = new Date();
+      const creadoEn = [ahora.getHours(), ahora.getMinutes(), ahora.getSeconds()]
+        .map((v) => String(v).padStart(2, '0'))
+        .join(':');
+
       setToasts((prev) =>
         agregarToastALista(prev, {
           id,
@@ -127,6 +150,16 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           mensajes,
           duracionMs,
           persistente,
+        })
+      );
+      setHistorial((prev) =>
+        agregarAHistorialToast(prev, {
+          id,
+          tipo,
+          titulo: opciones?.titulo,
+          mensajes,
+          creadoEn,
+          leido: false,
         })
       );
       return id;
@@ -148,22 +181,36 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     [push, dismiss, clear]
   );
 
+  const conteo = useMemo(() => contarNoLeidosHistorial(historial), [historial]);
+  const historyApi = useMemo<ToastHistoryApi>(
+    () => ({
+      historial,
+      noLeidos: conteo.total,
+      erroresNoLeidos: conteo.errores,
+      marcarLeido,
+      limpiarHistorial,
+    }),
+    [historial, conteo.total, conteo.errores, marcarLeido, limpiarHistorial]
+  );
+
   return (
-    <ToastContext.Provider value={api}>
-      {children}
-      {typeof document !== 'undefined' &&
-        toasts.length > 0 &&
-        createPortal(
-          <div
-            aria-label="Notificaciones del sistema"
-            className="fixed top-4 right-4 z-[200] flex flex-col gap-2.5 w-[calc(100vw-2rem)] max-w-md pointer-events-none"
-          >
-            {toasts.map((item) => (
-              <TarjetaToast key={item.id} item={item} onDismiss={dismiss} />
-            ))}
-          </div>,
-          document.body
-        )}
-    </ToastContext.Provider>
+    <ToastHistoryContext.Provider value={historyApi}>
+      <ToastContext.Provider value={api}>
+        {children}
+        {typeof document !== 'undefined' &&
+          toasts.length > 0 &&
+          createPortal(
+            <div
+              aria-label="Notificaciones del sistema"
+              className="fixed top-4 right-4 z-[200] flex flex-col gap-2.5 w-[calc(100vw-2rem)] max-w-md pointer-events-none"
+            >
+              {toasts.map((item) => (
+                <TarjetaToast key={item.id} item={item} onDismiss={dismiss} />
+              ))}
+            </div>,
+            document.body
+          )}
+      </ToastContext.Provider>
+    </ToastHistoryContext.Provider>
   );
 };

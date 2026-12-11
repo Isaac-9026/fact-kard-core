@@ -1,6 +1,8 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { ConfirmContext } from '../../context/useConfirm'
 
 export interface ModalProps {
   isOpen: boolean
@@ -12,6 +14,13 @@ export interface ModalProps {
   footer?: React.ReactNode
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '7xl'
   className?: string
+  /** Si es false, hacer clic fuera del modal no lo cierra (protege formularios largos). */
+  closeOnBackdrop?: boolean
+  /** Si es false, la tecla Escape no cierra el modal. */
+  closeOnEscape?: boolean
+  /** Si es true, pide confirmación antes de cerrar cuando hay cambios sin guardar. */
+  confirmOnClose?: boolean
+  confirmCloseMessage?: string
 }
 
 const maxWidthMap = {
@@ -23,9 +32,11 @@ const maxWidthMap = {
   '3xl': 'max-w-3xl',
   '4xl': 'max-w-4xl',
   '5xl': 'max-w-5xl',
-  // Bloque 10: formularios maestro-detalle anchos (comprobantes); en móvil sigue siendo w-full.
+  // formularios maestro-detalle anchos (comprobantes); en móvil sigue siendo w-full.
   '7xl': 'max-w-7xl',
 }
+
+let modalesAbiertosCount = 0
 
 export function Modal({
   isOpen,
@@ -37,29 +48,57 @@ export function Modal({
   footer,
   maxWidth = 'lg',
   className,
+  closeOnBackdrop = true,
+  closeOnEscape = true,
+  confirmOnClose = false,
+  confirmCloseMessage = 'Hay cambios en curso. ¿Desea cerrar y descartarlos?',
 }: ModalProps) {
+  const confirm = React.useContext(ConfirmContext)
+
+  const intentarCerrar = React.useCallback(async () => {
+    if (!confirmOnClose || !confirm) {
+      onClose()
+      return
+    }
+    const ok = await confirm({
+      titulo: 'Descartar cambios',
+      descripcion: confirmCloseMessage,
+      textoConfirmar: 'Cerrar sin guardar',
+      textoCancelar: 'Seguir editando',
+      variante: 'danger',
+    })
+    if (ok) onClose()
+  }, [confirm, confirmCloseMessage, confirmOnClose, onClose])
+
   React.useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    if (isOpen) {
+    if (!isOpen) return
+    modalesAbiertosCount += 1
+    if (modalesAbiertosCount === 1) {
       document.body.style.overflow = 'hidden'
-      window.addEventListener('keydown', handleKeyDown)
     }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !closeOnEscape) return
+      if (document.querySelector('[data-confirm-dialog="true"]')) return
+      void intentarCerrar()
+    }
+    window.addEventListener('keydown', handleKeyDown)
     return () => {
-      document.body.style.overflow = 'unset'
+      modalesAbiertosCount = Math.max(0, modalesAbiertosCount - 1)
+      if (modalesAbiertosCount === 0) {
+        document.body.style.overflow = 'unset'
+      }
       window.removeEventListener('keydown', handleKeyDown)
     }
-  }, [isOpen, onClose])
+  }, [isOpen, closeOnEscape, intentarCerrar])
 
   if (!isOpen) return null
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+  const contenido = (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in"
-        onClick={onClose}
+        onClick={closeOnBackdrop ? () => void intentarCerrar() : undefined}
         aria-hidden="true"
       />
 
@@ -89,7 +128,7 @@ export function Modal({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => void intentarCerrar()}
               className="text-slate-400 hover:text-slate-600 rounded-md p-1 hover:bg-slate-100 transition-colors cursor-pointer"
               aria-label="Cerrar modal"
             >
@@ -110,6 +149,8 @@ export function Modal({
       </div>
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(contenido, document.body) : contenido
 }
 
 export const Dialog = Modal

@@ -15,6 +15,15 @@ export interface OpcionesToast {
   persistente?: boolean;
 }
 
+export interface ItemHistorialToast {
+  id: number;
+  tipo: TipoToast;
+  titulo?: string;
+  mensajes: string[];
+  creadoEn: string;
+  leido: boolean;
+}
+
 export const DURACION_TOAST_MS: Record<TipoToast, number> = {
   success: 4500,
   info: 4500,
@@ -63,4 +72,48 @@ export function agregarToastALista(
 
 export function removerToastDeLista(lista: readonly ItemToast[], id: number): ItemToast[] {
   return lista.filter((t) => t.id !== id);
+}
+
+/**
+ * Inserta una notificación al inicio del historial de sesión (máximo `maxItems`),
+ * evitando duplicar consecutivamente el mismo aviso.
+ */
+export function agregarAHistorialToast(
+  lista: readonly ItemHistorialToast[],
+  nuevo: ItemHistorialToast,
+  maxItems = 20
+): ItemHistorialToast[] {
+  const primero = lista[0];
+  if (
+    primero &&
+    primero.tipo === nuevo.tipo &&
+    (primero.titulo || '') === (nuevo.titulo || '') &&
+    primero.mensajes.join('\n') === nuevo.mensajes.join('\n')
+  ) {
+    return [nuevo, ...lista.slice(1)].slice(0, maxItems);
+  }
+  return [nuevo, ...lista].slice(0, maxItems);
+}
+
+export function marcarHistorialLeido(
+  lista: readonly ItemHistorialToast[]
+): ItemHistorialToast[] {
+  return lista.some((x) => !x.leido)
+    ? lista.map((x) => (x.leido ? x : { ...x, leido: true }))
+    : [...lista];
+}
+
+export function contarNoLeidosHistorial(lista: readonly ItemHistorialToast[]): {
+  total: number;
+  errores: number;
+} {
+  let total = 0;
+  let errores = 0;
+  for (const item of lista) {
+    if (!item.leido) {
+      total += 1;
+      if (item.tipo === 'error') errores += 1;
+    }
+  }
+  return { total, errores };
 }

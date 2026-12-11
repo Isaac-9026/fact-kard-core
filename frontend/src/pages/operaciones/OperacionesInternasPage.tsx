@@ -175,7 +175,6 @@ export const OperacionesInternasPage = () => {
   const toast = useToast()
   const confirmar = useConfirm()
   const [error, setErrorState] = useState('')
-  const [success, setSuccessState] = useState('')
 
   const setError = useCallback(
     (msg: string) => {
@@ -187,7 +186,6 @@ export const OperacionesInternasPage = () => {
 
   const setSuccess = useCallback(
     (msg: string) => {
-      setSuccessState(msg)
       if (msg) toast.success(msg)
     },
     [toast]
@@ -854,13 +852,6 @@ export const OperacionesInternasPage = () => {
         </div>
       )}
 
-      {success && (
-        <div role="status" className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-700 animate-in fade-in">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-          <span className="font-medium leading-relaxed">{success}</span>
-        </div>
-      )}
-
       {!catalogosLoading && recursosFaltantes.length > 0 && (
         <div role="status" className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-800">
           <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
@@ -1360,6 +1351,7 @@ export const OperacionesInternasPage = () => {
         <Modal
           isOpen={saldoFormVisible}
           onClose={() => setSaldoFormVisible(false)}
+          closeOnBackdrop={false}
           title={saldoEditando ? 'Editar Saldo Inicial' : 'Registrar Saldo Inicial'}
           description="Afecta el inventario de apertura del período contable. El CPP se calculará de forma definitiva."
           icon={<PackagePlus className="h-5 w-5" />}
@@ -1470,6 +1462,7 @@ export const OperacionesInternasPage = () => {
         <Modal
           isOpen={notaFormVisible}
           onClose={() => setNotaFormVisible(false)}
+          closeOnBackdrop={false}
           maxWidth="5xl"
           title={notaEditando ? `Editar Nota Interna #${notaEditando.id}` : 'Nueva Nota Interna de Inventario'}
           description="Registro de hechos operacionales de inventario (mermas, desmedros, consumos internos y ajustes)."
