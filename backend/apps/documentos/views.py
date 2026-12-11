@@ -26,6 +26,7 @@ from apps.documentos.serializers import (
     DocumentoCapturaSubirSerializer,
     CapturaCampoCorregirSerializer,
     GenerarBorradorSerializer,
+    CapturaAprobarConfirmarSerializer,
 )
 from apps.documentos.services import (
     revisar_documento,
@@ -41,6 +42,10 @@ from apps.documentos.uploads import (
     resolver_ruta_captura_tmp,
 )
 from apps.documentos.captura_services import (
+    UMBRAL_OCR_ASINCRONO,
+    aprobar_y_confirmar_lote_capturas,
+    contar_archivos_ocr_en_lote,
+    procesar_lote_capturas_mixto,
     procesar_subida_captura,
     procesar_lote_xml_captura,
     corregir_campo_captura,
@@ -57,7 +62,7 @@ from apps.documentos.importacion_previsualizaciones import (
     obtener_pagina_previsualizacion,
 )
 from apps.documentos.importacion_worker import (
-    encolar_anulacion_lote, encolar_confirmacion_importacion, serializar_trabajo,
+    encolar_anulacion_lote, encolar_confirmacion_importacion, encolar_lote_capturas, serializar_trabajo,
 )
 from apps.usuarios.permissions import EsAdminEmpresa, RequiereConfirmacionPassword, TieneEmpresaActiva
 
@@ -336,6 +341,102 @@ class DocumentoCapturaSubirLoteXmlView(APIView):
         return Response(resumen, status=st)
 
 
+class DocumentoCapturaSubirLoteView(APIView):
+    """
+    POST /api/documentos/capturas/subir-lote/
+    Sube un lote unificado de XML, PDF, Imágenes (.jpg/.png), Escáner (.tif/.tiff) o ZIPs mixtos.
+    Si requiere > UMBRAL_OCR_ASINCRONO archivos OCR (o asincrono=1), encola en segundo plano (202).
+    """
+    permission_classes = [TieneEmpresaActiva]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        archivos = request.FILES.getlist('archivos') or request.FILES.getlist('archivo')
+        if not archivos:
+            raise ValidationError({'archivos': 'No se proporcionó ningún comprobante para procesar.'})
+
+        forzar_async = str(
+            request.data.get('asincrono') or request.query_params.get('asincrono') or ''
+        ).strip().lower() in ('1', 'true', 'si')
+
+        if forzar_async or contar_archivos_ocr_en_lote(archivos) > UMBRAL_OCR_ASINCRONO:
+            trabajo = encolar_lote_capturas(
+                empresa_id=request.empresa_id,
+                usuario=request.user,
+                archivos=archivos,
+            )
+            return Response(
+                {
+                    'modo': 'ASINCRONO',
+                    'trabajo_id': trabajo.id,
+                    'estado': trabajo.estado,
+                    'trabajo': serializar_trabajo(trabajo),
+                },
+                status=status.HTTP_202_ACCEPTED,
+            )
+
+        resumen = procesar_lote_capturas_mixto(
+            empresa_id=request.empresa_id,
+            usuario=request.user,
+            archivos=archivos,
+        )
+        limpiar_capturas_tmp_periodico(dias=30)
+        st = status.HTTP_201_CREATED if resumen['nuevos'] > 0 else status.HTTP_200_OK
+        return Response({'modo': 'SINCRONO', **resumen}, status=st)
+
+
+class CapturaTrabajoListView(APIView):
+    """GET /api/documentos/capturas/trabajos/ — lotes recientes/activos de captura OCR en segundo plano."""
+    permission_classes = [TieneEmpresaActiva]
+
+    def get(self, request):
+        from apps.documentos.models import ImportacionTrabajo
+        qs = ImportacionTrabajo.objects.filter(
+            empresa_id=request.empresa_id,
+            tipo='CAPTURA_LOTE',
+        )
+        estado = (request.query_params.get('estado') or '').strip().upper()
+        if estado:
+            qs = qs.filter(estado=estado)
+        return Response([serializar_trabajo(t) for t in qs[:20]])
+
+
+class CapturaTrabajoDetailView(APIView):
+    """GET /api/documentos/capturas/trabajos/<id>/ — estado y progreso en vivo del lote OCR."""
+    permission_classes = [TieneEmpresaActiva]
+
+    def get(self, request, pk):
+        from apps.documentos.models import ImportacionTrabajo
+        trabajo = ImportacionTrabajo.objects.filter(
+            pk=pk,
+            empresa_id=request.empresa_id,
+            tipo='CAPTURA_LOTE',
+        ).first()
+        if trabajo is None:
+            return Response({'detail': 'Trabajo de captura no encontrado.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(serializar_trabajo(trabajo))
+
+
+class DocumentoCapturaAprobarConfirmarView(APIView):
+    """
+    POST /api/documentos/capturas/aprobar-confirmar/
+    Convierte capturas homologadas y válidas en comprobantes CONFIRMADOS en Kardex (individual o lote).
+    """
+    permission_classes = [TieneEmpresaActiva, EsAdminEmpresa]
+
+    def post(self, request):
+        serializer = CapturaAprobarConfirmarSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        res = aprobar_y_confirmar_lote_capturas(
+            captura_ids=serializer.validated_data['captura_ids'],
+            empresa_id=request.empresa_id,
+            usuario=request.user,
+            almacen_id=serializer.validated_data.get('almacen_id'),
+        )
+        return Response(res, status=status.HTTP_200_OK)
+
+
 def _archivos_importacion(request):
     archivos = request.FILES.getlist('archivos') or request.FILES.getlist('archivo')
     if not archivos:
@@ -579,11 +680,25 @@ class DocumentoCapturaListView(generics.ListAPIView):
     serializer_class = DocumentoCapturaListSerializer
     pagination_class = PaginacionOpcional
 
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        empresa_id = getattr(self.request, 'empresa_id', None)
+        if empresa_id:
+            from apps.empresas.models import Empresa
+            from apps.inventario.models import Almacen
+            ctx['empresa'] = Empresa.objects.filter(pk=empresa_id).first()
+            ctx['almacenes_activos'] = Almacen.objects.filter(empresa_id=empresa_id, activo=True).exists()
+        return ctx
+
     def get_queryset(self):
         empresa_id = getattr(self.request, 'empresa_id', None)
         if not empresa_id:
             return DocumentoCaptura.objects.none()
-        qs = DocumentoCaptura.objects.filter(empresa_id=empresa_id).select_related('subido_por', 'documento').prefetch_related('campos')
+        qs = (
+            DocumentoCaptura.objects.filter(empresa_id=empresa_id)
+            .select_related('subido_por', 'documento', 'documento__periodo')
+            .prefetch_related('campos', 'documento__detalles')
+        )
         tipo = self.request.query_params.get('tipo')
         if tipo:
             qs = qs.filter(tipo=tipo.upper())
@@ -601,11 +716,25 @@ class DocumentoCapturaDetailView(generics.RetrieveDestroyAPIView):
     permission_classes = [TieneEmpresaActiva]
     serializer_class = DocumentoCapturaDetailSerializer
 
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        empresa_id = getattr(self.request, 'empresa_id', None)
+        if empresa_id:
+            from apps.empresas.models import Empresa
+            from apps.inventario.models import Almacen
+            ctx['empresa'] = Empresa.objects.filter(pk=empresa_id).first()
+            ctx['almacenes_activos'] = Almacen.objects.filter(empresa_id=empresa_id, activo=True).exists()
+        return ctx
+
     def get_queryset(self):
         empresa_id = getattr(self.request, 'empresa_id', None)
         if not empresa_id:
             return DocumentoCaptura.objects.none()
-        return DocumentoCaptura.objects.filter(empresa_id=empresa_id).select_related('subido_por', 'documento').prefetch_related('campos')
+        return (
+            DocumentoCaptura.objects.filter(empresa_id=empresa_id)
+            .select_related('subido_por', 'documento', 'documento__periodo')
+            .prefetch_related('campos', 'documento__detalles')
+        )
 
     def delete(self, request, *args, **kwargs):
         with transaction.atomic():

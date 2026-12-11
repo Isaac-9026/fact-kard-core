@@ -310,6 +310,60 @@ class OcrGeminiCascadaTests(SimpleTestCase):
         self.assertEqual(resultado["cabecera"]["serie"][0], "F001")
         self.assertEqual(resultado["cabecera"]["numero"][0], "000099")
 
+    @override_settings(GEMINI_API_KEY="test-api-key-gemini", GEMINI_MODEL="gemini-2.5-flash")
+    @patch("apps.documentos.captura_services._extraer_texto_pdf_nativo", return_value="FACTURA F001-000100 RUC 20600900855 TOTAL: 236.00")
+    @patch("urllib.request.urlopen")
+    def test_pdf_con_texto_nativo_usa_gemini_si_hay_api_key(self, mock_urlopen, mock_pdf_nativo):
+        """Con GEMINI_API_KEY configurada, un PDF siempre pasa a Gemini para extraer ítems e IGV con precisión."""
+        mock_urlopen.return_value = self._crear_http_response_mock(self.gemini_json_factura)
+
+        resultado = extraer_ocr_basico(
+            content=b"%PDF-1.4\n%contenido simulado",
+            filename="comprobante.pdf",
+            texto_ocr=None,
+        )
+
+        self.assertTrue(mock_urlopen.called)
+        mock_pdf_nativo.assert_not_called()
+        self.assertEqual(len(resultado["detalles"]), 1)
+        self.assertEqual(resultado["detalles"][0]["descripcion"], "TALADRO PERCUTOR 650W")
+
+    @override_settings(GEMINI_API_KEY="test-api-key-gemini")
+    @patch("apps.documentos.captura_services._extraer_texto_pdf_nativo", return_value="FACTURA F001-000100 RUC 20600900855 SUBTOTAL: 200.00 IGV: 36.00 TOTAL: 236.00")
+    @patch("urllib.request.urlopen")
+    def test_pdf_fallback_a_texto_nativo_si_gemini_falla(self, mock_urlopen, mock_pdf_nativo):
+        """Si Gemini falla en un PDF, hace fallback al texto nativo del PDF y registra alerta."""
+        mock_urlopen.side_effect = urllib.error.URLError("timeout")
+
+        resultado = extraer_ocr_basico(
+            content=b"%PDF-1.4\n%contenido",
+            filename="comprobante.pdf",
+            texto_ocr=None,
+        )
+
+        self.assertTrue(mock_pdf_nativo.called)
+        self.assertEqual(resultado["cabecera"]["ruc_emisor"][0], "20600900855")
+        self.assertEqual(resultado["cabecera"]["serie"][0], "F001")
+        self.assertTrue(any("Fallo en extracción multimodal Gemini" in a for a in resultado.get("alertas", [])))
+
+    @override_settings(GEMINI_API_KEY="test-api-key-gemini")
+    @patch("urllib.request.urlopen")
+    def test_razon_social_larga_se_trunca_a_200_caracteres(self, mock_urlopen):
+        """Evita DataError en PostgreSQL truncando razon_social_emisor a 200 chars y descripcion a 250."""
+        datos = dict(self.gemini_json_factura)
+        datos["razon_social_emisor"] = "EMPRESA " * 40
+        datos["items"] = [dict(self.gemini_json_factura["items"][0], descripcion="ITEM " * 70)]
+        mock_urlopen.return_value = self._crear_http_response_mock(datos)
+
+        resultado = extraer_ocr_basico(
+            content=self.imagen_fake_bytes,
+            filename="factura_larga.jpg",
+            texto_ocr=None,
+        )
+
+        self.assertLessEqual(len(resultado["cabecera"]["razon_social_emisor"][0]), 200)
+        self.assertLessEqual(len(resultado["detalles"][0]["descripcion"]), 250)
+
 
 class OcrGeminiApiUploadIntegrationTests(TestCase):
     """Pruebas de integración del flujo de subida de captura y generación protegida de borrador."""

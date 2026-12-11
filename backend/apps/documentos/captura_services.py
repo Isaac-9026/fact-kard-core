@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 from apps.documentos.uploads import (
     TIPOS_CON_ARCHIVO_TMP,
+    convertir_tiff_para_web,
     eliminar_archivo_captura_si_huerfano,
     guardar_archivo_captura_tmp,
     nombre_seguro,
@@ -307,9 +308,14 @@ def _extraer_texto_pdf_nativo(content: bytes) -> str:
     except Exception:
         pass
 
-    # 2. Extracción nativa de streams de texto PDF (Tj / TJ / FlateDecode)
-    textos: List[str] = []
+    # 2. Extracción nativa de streams de texto PDF (Tj / TJ / FlateDecode) preservando saltos de línea
+    def _unescape_pdf(raw_bytes: bytes) -> str:
+        s = raw_bytes.decode('latin-1', errors='ignore')
+        return s.replace('\\(', '(').replace('\\)', ')').replace('\\\\', '\\')
+
+    lineas_pdf: List[str] = []
     stream_regex = re.compile(rb'stream[\r\n]+(.*?)[\r\n]+endstream', re.DOTALL)
+    token_regex = re.compile(rb'\(((?:\\.|[^\\)])*)\)\s*Tj|\[(.*?)\]\s*TJ')
     for m in stream_regex.finditer(content):
         raw_stream = m.group(1)
         try:
@@ -317,22 +323,19 @@ def _extraer_texto_pdf_nativo(content: bytes) -> str:
         except Exception:
             decomp = raw_stream
 
-        # Buscar cadenas (Texto) Tj
-        for s in re.finditer(rb'\((.*?)\)\s*Tj', decomp):
-            try:
-                textos.append(s.group(1).decode('latin-1', errors='ignore'))
-            except Exception:
-                pass
-        # Buscar cadenas [(T) 10 (exto)] TJ
-        for arr in re.finditer(rb'\[(.*?)\]\s*TJ', decomp):
-            for p in re.findall(rb'\((.*?)\)', arr.group(1)):
-                try:
-                    textos.append(p.decode('latin-1', errors='ignore'))
-                except Exception:
-                    pass
+        for tok in token_regex.finditer(decomp):
+            if tok.group(1) is not None:
+                txt = _unescape_pdf(tok.group(1)).strip()
+                if txt:
+                    lineas_pdf.append(txt)
+            elif tok.group(2) is not None:
+                partes = [_unescape_pdf(p) for p in re.findall(rb'\(((?:\\.|[^\\)])*)\)', tok.group(2))]
+                unido = ''.join(partes).strip()
+                if unido:
+                    lineas_pdf.append(unido)
 
-    if textos:
-        return ' '.join(textos)
+    if lineas_pdf:
+        return '\n'.join(lineas_pdf)
 
     # 3. Fallback de decodificación directa
     try:
@@ -439,10 +442,10 @@ def _extraer_ocr_local(texto: str) -> Dict[str, Any]:
     def _texto(valor):
         return str(valor) if valor is not None else ''
 
-    # Razón Social Emisor
+    # Razón Social Emisor (truncada al límite físico de BD: varchar(200))
     rz_match = re.search(r'\b(?:SE[NÑ]OR(?:ES)?|EMISOR|PROVEEDOR|RAZ[OÓ]N\s+SOCIAL)[:\s]+([^\n\r]+)', texto, re.IGNORECASE)
-    razon_social = rz_match.group(1).strip() if rz_match else ''
-    conf_rz = Decimal('85.0000') if rz_match else Decimal('0.0000')
+    razon_social = (rz_match.group(1).strip() if rz_match else '')[:200]
+    conf_rz = Decimal('85.0000') if razon_social else Decimal('0.0000')
 
     # Líneas (Bloque 5): "cantidad [código] descripción precio_unitario importe", aceptada
     # solo si cantidad × precio = importe (± 0.01). Si las líneas no suman el subtotal
@@ -459,7 +462,7 @@ def _extraer_ocr_local(texto: str) -> Dict[str, Any]:
         imp = Decimal(m.group('imp').replace(',', ''))
         if cant <= DECIMAL_CERO or abs(cant * pu - imp) > Decimal('0.01'):
             continue
-        detalles.append({'codigo_externo': m.group('cod') or '', 'descripcion': m.group('desc').strip(),
+        detalles.append({'codigo_externo': (m.group('cod') or '')[:80], 'descripcion': m.group('desc').strip()[:250],
                          'cantidad': cant.quantize(Q8), 'precio_unitario': pu.quantize(Q8),
                          'valor_total': imp.quantize(Q8)})
     if detalles:
@@ -517,7 +520,7 @@ def _extraer_ocr_gemini(
     filename: str,
     mime_type: str,
     api_key: str,
-    model: str = 'gemini-3.5-flash-lite',
+    model: str = 'gemini-2.5-flash',
 ) -> Dict[str, Any]:
     """
     Extracción multimodal de comprobantes peruanos (SUNAT) mediante Gemini.
@@ -595,16 +598,44 @@ def _extraer_ocr_gemini(
         }
     }
 
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode('utf-8'),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    import time
 
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        resp_bytes = resp.read()
-        resp_data = json.loads(resp_bytes.decode('utf-8'))
+    modelos_a_intentar = [model]
+    if model != 'gemini-2.5-flash-lite':
+        modelos_a_intentar.append('gemini-2.5-flash-lite')
+
+    resp_data = None
+    ultimo_error: Optional[Exception] = None
+    body_bytes = json.dumps(payload).encode('utf-8')
+
+    for idx_m, modelo_actual in enumerate(modelos_a_intentar):
+        url_actual = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo_actual}:generateContent?key={api_key}"
+        intentos_modelo = 2 if idx_m == 0 else 1
+        for intento in range(intentos_modelo):
+            req = urllib.request.Request(
+                url_actual,
+                data=body_bytes,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    resp_bytes = resp.read()
+                    resp_data = json.loads(resp_bytes.decode('utf-8'))
+                break
+            except urllib.error.HTTPError as exc:
+                ultimo_error = exc
+                if exc.code in (429, 500, 502, 503, 504):
+                    if intento + 1 < intentos_modelo and not getattr(settings, 'EJECUTANDO_TESTS', False):
+                        time.sleep(1.2)
+                    continue
+                raise
+        if resp_data is not None:
+            break
+
+    if resp_data is None:
+        assert ultimo_error is not None
+        raise ultimo_error
 
     candidates = resp_data.get("candidates") or []
     if not candidates:
@@ -744,8 +775,8 @@ def _extraer_ocr_gemini(
         moneda = ''
     conf_moneda = Decimal('96.0000') if moneda else Decimal('0.0000')
 
-    # 7. Razón Social Emisor
-    razon_social = str(parsed.get('razon_social_emisor') or '').strip()
+    # 7. Razón Social Emisor (truncada a varchar(200) de BD)
+    razon_social = str(parsed.get('razon_social_emisor') or '').strip()[:200]
     conf_rz = Decimal('94.0000') if razon_social else Decimal('0.0000')
 
     # 8. Importes globales
@@ -828,9 +859,9 @@ def _extraer_ocr_gemini(
                 f"{(cant * unit_val).quantize(Decimal('0.01'))} ≠ valor total ({tot_val.quantize(Decimal('0.01'))})."
             )
 
-        cod = str(item.get('codigo') or item.get('codigo_externo') or '').strip()
-        desc = str(item.get('descripcion') or '').strip()
-        um = str(item.get('unidad_medida') or 'NIU').strip().upper() or 'NIU'
+        cod = str(item.get('codigo') or item.get('codigo_externo') or '').strip()[:80]
+        desc = str(item.get('descripcion') or '').strip()[:250]
+        um = str(item.get('unidad_medida') or 'NIU').strip().upper()[:10] or 'NIU'
 
         detalles.append({
             'numero_linea': idx,
@@ -957,11 +988,11 @@ def _extraer_ocr_gemini(
 
 def extraer_ocr_basico(content: bytes, filename: str, texto_ocr: Optional[str] = None) -> Dict[str, Any]:
     """
-    Extracción OCR para comprobantes en PDF, Imagen (.jpg, .jpeg, .png, .webp) o Escáner.
-    Arquitectura en cascada de 3 niveles:
-      - Nivel 1: Texto explícito provisto (tests) o extracción nativa de PDF con alta confianza.
-      - Nivel 2: Extracción multimodal con Gemini 2.5 Flash si GEMINI_API_KEY está configurada.
-      - Nivel 3: Fallback local determinista con expresiones regulares (offline / sin API key).
+    Extracción OCR para comprobantes en PDF, Imagen (.jpg, .jpeg, .png, .webp) o Escáner (.tif/.tiff).
+    Arquitectura en cascada:
+      - Nivel 1 (explícito): si `texto_ocr` fue provisto (ej. tests unitarios), usar parser local.
+      - Nivel 2 (IA multimodal): con `GEMINI_API_KEY` configurada, enviar PDF/imagen/escáner a Gemini.
+      - Nivel 3 (fallback local): extracción nativa de texto PDF (si es PDF) o texto plano determinista.
     """
     # Nivel 1: Si texto_ocr fue provisto explícitamente (ej. tests unitarios), usar parser local
     if texto_ocr is not None and texto_ocr.strip():
@@ -970,38 +1001,31 @@ def extraer_ocr_basico(content: bytes, filename: str, texto_ocr: Optional[str] =
     nombre_bajo = (filename or '').lower()
     ext = '.' + nombre_bajo.rsplit('.', 1)[-1] if '.' in nombre_bajo else ''
 
-    # Nivel 1 (continuación): Si es PDF, intentar extracción nativa de texto plano
-    if ext == '.pdf' and content:
-        texto_nativo = _extraer_texto_pdf_nativo(content)
-        if texto_nativo.strip():
-            res_local = _extraer_ocr_local(texto_nativo)
-            cab = res_local.get('cabecera', {})
-            ruc_val, ruc_conf = cab.get('ruc_emisor', ('', Decimal('0')))
-            serie_val, serie_conf = cab.get('serie', ('', Decimal('0')))
-            num_val, num_conf = cab.get('numero', ('', Decimal('0')))
-            tot_val, tot_conf = cab.get('total', ('', Decimal('0')))
-            # Confianza alta: RUC emisor, Serie/Número y Total detectados
-            if (ruc_val and ruc_conf >= Decimal('90.0000') and
-                serie_val and num_val and serie_conf >= Decimal('90.0000') and
-                tot_val and tot_conf >= Decimal('85.0000')):
-                return res_local
-
-    # Nivel 2: Extracción Multimodal con Gemini 2.5 Flash
+    # Nivel 2: Extracción Multimodal con Gemini (PDF, Imagen o Escáner TIFF→WebP)
     api_key = (
         getattr(settings, 'GEMINI_API_KEY', '') or
-        os.environ.get('GEMINI_API_KEY', '')
+        ('' if getattr(settings, 'EJECUTANDO_TESTS', False) else os.environ.get('GEMINI_API_KEY', ''))
     ).strip()
     model = (
         getattr(settings, 'GEMINI_MODEL', '') or
         os.environ.get('GEMINI_MODEL', '') or
-        'gemini-3.5-flash-lite'
+        'gemini-2.5-flash'
     ).strip()
 
     mime_type = MIME_TYPES_OCR.get(ext)
-    if api_key and mime_type and content:
+    contenido_ia = content
+    if api_key and content and ext in ('.tif', '.tiff'):
+        try:
+            contenido_ia = convertir_tiff_para_web(content)
+            mime_type = 'image/webp'
+        except Exception as exc:
+            logger.warning("No se pudo convertir TIFF '%s' para IA (%s): %s", filename, type(exc).__name__, exc)
+            mime_type = None
+
+    if api_key and mime_type and contenido_ia:
         try:
             return _extraer_ocr_gemini(
-                content=content,
+                content=contenido_ia,
                 filename=filename,
                 mime_type=mime_type,
                 api_key=api_key,
@@ -1012,14 +1036,18 @@ def extraer_ocr_basico(content: bytes, filename: str, texto_ocr: Optional[str] =
                 "Fallo en llamada a Gemini (%s): %s. Procediendo a Nivel 3 (fallback local).",
                 type(exc).__name__, exc,
             )
-            # Proceder a Nivel 3 registrando la alerta en el resultado
-            res_fallback = _extraer_ocr_local(content.decode('utf-8', errors='ignore') if content else '')
+            texto_fallback = _extraer_texto_pdf_nativo(content) if ext == '.pdf' else ''
+            res_fallback = _extraer_ocr_local(texto_fallback)
             res_fallback.setdefault('alertas', []).append(
                 f"Fallo en extracción multimodal Gemini ({type(exc).__name__}): {exc}"
             )
             return res_fallback
 
     # Nivel 3: Fallback Local (Sin API Key, texto plano o modo test)
+    if ext == '.pdf' and content:
+        texto_nativo = _extraer_texto_pdf_nativo(content)
+        return _extraer_ocr_local(texto_nativo)
+
     texto_fallback = ''
     if content:
         try:
@@ -1968,6 +1996,890 @@ def procesar_lote_xml_captura(
         'nuevos': nuevos,
         'duplicados': duplicados,
         'errores': errores,
+        'ultima_captura_id': ultima_captura_id,
+        'resultados': resultados,
+    }
+
+
+MAX_ARCHIVOS_LOTE_MIXTO = 100
+MAX_OCR_POR_LOTE = 30
+UMBRAL_OCR_ASINCRONO = 3
+MAX_ZIP_DESCOMPRIMIDO_MIXTO_BYTES = 50 * 1024 * 1024
+EXTENSION_A_TIPO_CAPTURA = {
+    '.xml': 'XML',
+    '.pdf': 'PDF',
+    '.jpg': 'IMAGEN',
+    '.jpeg': 'IMAGEN',
+    '.png': 'IMAGEN',
+    '.tif': 'ESCANER',
+    '.tiff': 'ESCANER',
+}
+
+
+def _texto_validacion(exc: ValidationError) -> str:
+    detalle = getattr(exc, 'detail', exc)
+    if isinstance(detalle, dict):
+        partes = []
+        for k, v in detalle.items():
+            vals = v if isinstance(v, list) else [v]
+            partes.append(f"{k}: {', '.join(str(x) for x in vals)}")
+        return '; '.join(partes) or 'Error de validación.'
+    if isinstance(detalle, list):
+        return '; '.join(str(x) for x in detalle)
+    return str(detalle)
+
+
+def _mensajes_validacion(exc: ValidationError) -> List[str]:
+    detalle = getattr(exc, 'detail', exc)
+    if isinstance(detalle, dict):
+        msgs = []
+        for v in detalle.values():
+            vals = v if isinstance(v, list) else [v]
+            msgs.extend(str(x) for x in vals)
+        return msgs or [str(exc)]
+    if isinstance(detalle, list):
+        return [str(x) for x in detalle]
+    return [str(detalle)]
+
+
+def _parse_dec_captura(val: Any, default: Decimal = DECIMAL_CERO) -> Decimal:
+    try:
+        return Decimal(str(val or '').replace(',', '').strip()).quantize(Q8, rounding=ROUND_HALF_UP)
+    except Exception:
+        return default
+
+
+def _resolver_nota_origen_captura(
+    *, empresa_id: int, clase: str, ruc_emisor: str, cabecera: Dict[str, str],
+) -> Optional[Documento]:
+    from apps.documentos.services import normalizar_numero, normalizar_serie
+
+    ref_doc = (cabecera.get('doc_modificado') or cabecera.get('documento_modificado') or '').strip()
+    if not ref_doc:
+        return None
+    if '-' in ref_doc:
+        partes_ref = ref_doc.split('-', 1)
+        ref_serie = normalizar_serie(partes_ref[0])
+        ref_num = normalizar_numero(partes_ref[1])
+    else:
+        ref_serie = normalizar_serie(ref_doc[:4])
+        ref_num = normalizar_numero(ref_doc[4:])
+    return (
+        Documento.objects.filter(
+            empresa_id=empresa_id,
+            clase=clase,
+            ruc_emisor=ruc_emisor,
+            serie_normalizada=ref_serie,
+            numero_normalizado=ref_num,
+        )
+        .exclude(tipo_comprobante__es_nota=True)
+        .exclude(estado='ANULADO', importacion_lote__isnull=False)
+        .order_by('id')
+        .first()
+    )
+
+
+def evaluar_estado_operativo_captura(
+    captura: DocumentoCaptura,
+    *,
+    empresa: Optional[Empresa] = None,
+    almacenes_activos: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """
+    Evalúa en solo lectura el semáforo operativo de una captura para la bandeja:
+    CONFIRMADO | ANULADO | LISTO_PARA_CONFIRMAR | PENDIENTE_HOMOLOGACION | REQUIERE_CORRECCION.
+    """
+    from apps.documentos.services import (
+        MONEDAS_SOPORTADAS,
+        normalizar_numero,
+        normalizar_serie,
+        resolver_tipo_cambio_usd,
+        validar_duplicado_documento,
+    )
+    from apps.empresas.periodos import validar_fecha_en_periodo_abierto
+    from apps.inventario.homologacion import homologacion_de_captura
+
+    cabecera, detalles = valores_captura(captura)
+    homo = homologacion_de_captura(captura)
+    pendientes_homo = homo.get('pendientes_homologacion')
+    if pendientes_homo is None:
+        pendientes_homo = 0
+
+    proveedor_info = homo.get('proveedor') or {}
+    serie_cab = (cabecera.get('serie') or '').strip()
+    num_cab = (cabecera.get('numero') or '').strip()
+    serie_num_cab = (cabecera.get('serie_numero') or '').strip() or (
+        f'{serie_cab}-{num_cab}' if serie_cab and num_cab else ''
+    )
+
+    resumen = {
+        'serie_numero': serie_num_cab,
+        'fecha_emision': (cabecera.get('fecha_emision') or '').strip(),
+        'moneda': (cabecera.get('moneda') or '').strip().upper(),
+        'total': (cabecera.get('total') or '').strip(),
+        'clase': homo.get('clase'),
+        'contraparte_documento': proveedor_info.get('documento') or '',
+        'contraparte_nombre': proveedor_info.get('razon_social') or proveedor_info.get('nombre') or '',
+    }
+
+    if captura.documento_id is not None and captura.documento is not None:
+        doc = captura.documento
+        resumen['serie_numero'] = f'{doc.serie_normalizada}-{doc.numero_normalizado}'
+        resumen['fecha_emision'] = str(doc.fecha_emision)
+        resumen['moneda'] = doc.moneda_codigo_id
+        resumen['total'] = str(doc.total)
+        resumen['clase'] = doc.clase
+
+        if doc.estado == 'CONFIRMADO':
+            return {
+                'semaforo': 'CONFIRMADO',
+                'puede_confirmar': False,
+                'pendientes_homologacion': 0,
+                'motivos': [],
+                'resumen': resumen,
+            }
+        if doc.estado == 'ANULADO':
+            return {
+                'semaforo': 'ANULADO',
+                'puede_confirmar': False,
+                'pendientes_homologacion': 0,
+                'motivos': ['El comprobante asociado fue anulado.'],
+                'resumen': resumen,
+            }
+
+        # Documento aún en BORRADOR
+        motivos_doc: List[str] = []
+        try:
+            validar_fecha_en_periodo_abierto(
+                empresa_id=captura.empresa_id,
+                periodo=doc.periodo,
+                fecha=doc.fecha_emision,
+            )
+        except ValidationError as exc:
+            motivos_doc.extend(_mensajes_validacion(exc))
+
+        if doc.moneda_codigo_id == 'USD' and (not doc.monto_tc or doc.monto_tc <= DECIMAL_CERO):
+            motivos_doc.append('El comprobante está en USD y no tiene un tipo de cambio válido.')
+
+        lineas_borrador_sin_prod = [
+            d for d in doc.detalles.all()
+            if d.afecta_kardex_aplicado and d.producto_id is None
+        ]
+        # Si aún tiene líneas sin producto en el borrador, verificamos si ya existen equivalencias
+        # (se re-vincularán automáticamente al confirmar) o si siguen pendientes.
+        lineas_homo_por_num = {x['linea']: x for x in (homo.get('lineas') or [])}
+        pendientes_reales = 0
+        for det in lineas_borrador_sin_prod:
+            info_l = lineas_homo_por_num.get(det.linea)
+            if not info_l or info_l.get('estado') != 'HOMOLOGADA':
+                pendientes_reales += 1
+
+        if motivos_doc:
+            return {
+                'semaforo': 'REQUIERE_CORRECCION',
+                'puede_confirmar': False,
+                'pendientes_homologacion': pendientes_reales,
+                'motivos': motivos_doc,
+                'resumen': resumen,
+            }
+        if pendientes_reales > 0:
+            return {
+                'semaforo': 'PENDIENTE_HOMOLOGACION',
+                'puede_confirmar': False,
+                'pendientes_homologacion': pendientes_reales,
+                'motivos': [f'Faltan {pendientes_reales} producto(s) por homologar antes de confirmar en Kardex.'],
+                'resumen': resumen,
+            }
+        return {
+            'semaforo': 'LISTO_PARA_CONFIRMAR',
+            'puede_confirmar': True,
+            'pendientes_homologacion': 0,
+            'motivos': [],
+            'resumen': resumen,
+        }
+
+    # Captura aún sin documento generado
+    motivos: List[str] = []
+    campos = list(captura.campos.all())
+    if not campos:
+        return {
+            'semaforo': 'REQUIERE_CORRECCION',
+            'puede_confirmar': False,
+            'pendientes_homologacion': 0,
+            'motivos': ['La captura no contiene campos extraídos.'],
+            'resumen': resumen,
+        }
+
+    if empresa is None:
+        empresa = Empresa.objects.filter(pk=captura.empresa_id).first()
+    if empresa is None:
+        return {
+            'semaforo': 'REQUIERE_CORRECCION',
+            'puede_confirmar': False,
+            'pendientes_homologacion': 0,
+            'motivos': ['Empresa no encontrada.'],
+            'resumen': resumen,
+        }
+
+    clasificacion = None
+    tipo_comp = None
+    try:
+        clasificacion = clasificar_comprobante(cabecera=cabecera, ruc_empresa=empresa.ruc)
+        resumen['clase'] = clasificacion['clase']
+        resumen['contraparte_documento'] = clasificacion.get('contraparte_documento') or resumen['contraparte_documento']
+        resumen['contraparte_nombre'] = clasificacion.get('contraparte_nombre') or resumen['contraparte_nombre']
+        tipo_comp = TipoComprobante.objects.filter(codigo_sunat=clasificacion['tipo_comprobante'], activo=True).first()
+        if tipo_comp is None:
+            motivos.append(f"El tipo de comprobante {clasificacion['tipo_comprobante']} no está registrado en el catálogo.")
+        tipo_op = TipoOperacion.objects.filter(codigo_interno=clasificacion['codigo_operacion'], activo=True).first()
+        if tipo_op is None:
+            motivos.append(f"Falta el tipo de operación '{clasificacion['codigo_operacion']}' en el catálogo.")
+    except ValidationError as exc:
+        motivos.extend(_mensajes_validacion(exc))
+
+    # Validación de RUC emisor (baja confianza < 70% o inválido)
+    ruc_emisor = ''.join(ch for ch in cabecera.get('ruc_emisor', '') if ch.isdigit())
+    campo_ruc = next((c for c in campos if c.seccion == 'CABECERA' and c.nombre_campo == 'ruc_emisor'), None)
+    if campo_ruc and campo_ruc.confianza is not None and campo_ruc.confianza < Decimal('70.0000'):
+        ruc_efectivo = ''.join(ch for ch in (campo_ruc.valor_corregido or ruc_emisor) if ch.isdigit())
+        if len(ruc_efectivo) != 11 or not es_ruc_valido(ruc_efectivo):
+            motivos.append(f"El RUC del emisor '{ruc_efectivo or '(vacío)'}' no es válido según módulo 11 de SUNAT.")
+
+    if clasificacion is not None and tipo_comp is not None:
+        doc_tercero = ''.join(ch for ch in (clasificacion['contraparte_documento'] or '') if ch.isdigit())
+        if clasificacion['clase'] == 'COMPRA' and len(doc_tercero) not in (8, 11):
+            motivos.append('El RUC del proveedor no es válido.')
+        elif tipo_comp.codigo_sunat == '01' and len(doc_tercero) != 11:
+            motivos.append('Una factura requiere que el tercero tenga RUC de 11 dígitos.')
+
+    # Serie / número / duplicado
+    serie_raw = (cabecera.get('serie') or '').strip()
+    num_raw = (cabecera.get('numero') or '').strip()
+    if not serie_raw or not num_raw:
+        motivos.append('El comprobante no indica serie y número.')
+    elif captura.tipo != 'XML' and (re.search(r'\D', num_raw) or num_raw == '0' or '-' in num_raw):
+        motivos.append(f"El número correlativo '{num_raw}' debe contener únicamente dígitos.")
+    elif tipo_comp is not None and ruc_emisor:
+        serie_norm = normalizar_serie(serie_raw)
+        num_norm = normalizar_numero(num_raw)
+        resumen['serie_numero'] = f'{serie_norm}-{num_norm}'
+        try:
+            validar_duplicado_documento(
+                empresa_id=captura.empresa_id,
+                ruc_emisor=ruc_emisor,
+                tipo_comprobante_id=tipo_comp.id,
+                serie_normalizada=serie_norm,
+                numero_normalizado=num_norm,
+            )
+        except ValidationError as exc:
+            motivos.extend(_mensajes_validacion(exc))
+
+    # Nota de crédito / débito sin documento origen
+    if clasificacion is not None and tipo_comp is not None and tipo_comp.es_nota:
+        doc_orig = _resolver_nota_origen_captura(
+            empresa_id=captura.empresa_id,
+            clase=clasificacion['clase'],
+            ruc_emisor=ruc_emisor,
+            cabecera=cabecera,
+        )
+        if doc_orig is None:
+            motivos.append('La nota no tiene un comprobante de origen identificable en el sistema.')
+
+    # Fecha y período abierto
+    fecha_emision = None
+    try:
+        fecha_emision = parsear_fecha_calendario(cabecera.get('fecha_emision'), campo='fecha_emision')
+        periodo_obj = periodo_abierto_para_fecha(empresa_id=captura.empresa_id, fecha=fecha_emision, campo='fecha_emision')
+    except ValidationError as exc:
+        motivos.extend(_mensajes_validacion(exc))
+        periodo_obj = None
+
+    # Moneda y Tipo de cambio
+    moneda_cod = (cabecera.get('moneda') or '').strip().upper()
+    if not moneda_cod:
+        motivos.append('El comprobante no indica la moneda.')
+    elif moneda_cod not in MONEDAS_SOPORTADAS:
+        motivos.append(f"La moneda '{moneda_cod}' no está soportada (solo PEN o USD).")
+    elif not Moneda.objects.filter(codigo=moneda_cod).exists():
+        motivos.append(f"La moneda '{moneda_cod}' no está registrada en el sistema.")
+    elif moneda_cod == 'USD' and fecha_emision is not None:
+        try:
+            resolver_tipo_cambio_usd(fecha_emision)
+        except ValidationError as exc:
+            motivos.extend(_mensajes_validacion(exc))
+
+    # Totales y líneas
+    subtotal = _parse_dec_captura(cabecera.get('subtotal', '0'))
+    igv = _parse_dec_captura(cabecera.get('igv', '0'))
+    total = _parse_dec_captura(cabecera.get('total', '0'))
+    if total == DECIMAL_CERO:
+        total = subtotal + igv
+
+    if captura.tipo != 'XML' and subtotal > DECIMAL_CERO and igv >= DECIMAL_CERO and total > DECIMAL_CERO:
+        if abs((subtotal + igv) - total) > Decimal('0.05'):
+            motivos.append(
+                f"Los totales no cuadran: subtotal ({subtotal.quantize(Decimal('0.01'))}) + "
+                f"IGV ({igv.quantize(Decimal('0.01'))}) ≠ total ({total.quantize(Decimal('0.01'))})."
+            )
+
+    tasa = tasa_igv(captura.empresa_id, fecha_emision) if fecha_emision is not None else Decimal('0.18')
+    documento_gravado = (
+        igv > DECIMAL_CERO and subtotal > DECIMAL_CERO
+        and abs(igv - igv_esperado(subtotal, tasa)) <= TOLERANCIA_IGV
+    )
+
+    if not detalles:
+        motivos.append('El comprobante no tiene líneas de detalle.')
+    for idx, (_ln, line_fields) in enumerate(sorted(detalles.items()), start=1):
+        cod_ext = (line_fields.get('codigo_externo') or '').strip()
+        desc_ext = (line_fields.get('descripcion') or '').strip()
+        if not cod_ext and not desc_ext:
+            motivos.append(f'Línea {idx}: sin código ni descripción del bien.')
+        c_cant = _parse_dec_captura(line_fields.get('cantidad', '1'), DECIMAL_UNO)
+        c_pu = _parse_dec_captura(line_fields.get('precio_unitario', '0'))
+        c_vt = _parse_dec_captura(line_fields.get('valor_total', '0'))
+        if c_cant <= DECIMAL_CERO:
+            motivos.append(f'Línea {idx}: la cantidad debe ser mayor a 0.')
+        elif captura.tipo != 'XML' and c_vt > DECIMAL_CERO and abs((c_cant * c_pu) - c_vt) > Decimal('0.05'):
+            motivos.append(
+                f"Línea {idx}: cantidad × valor unitario ≠ valor total ({c_vt.quantize(Decimal('0.01'))})."
+            )
+
+        codigo_afec = (line_fields.get('codigo_afectacion_igv') or '').strip() or None
+        afec_ind = (line_fields.get('afectacion_igv') or '').strip().upper() or None
+        igv_l = _parse_dec_captura(line_fields['igv']) if (line_fields.get('igv') or '').strip() else None
+        if afec_ind is None and codigo_afec is None:
+            if (igv_l is not None and igv_l > DECIMAL_CERO) or (igv_l is None and documento_gravado):
+                afec_ind = 'GRAVADO'
+            else:
+                motivos.append(f'Línea {idx}: no se puede determinar la afectación del IGV.')
+                continue
+        try:
+            afec_igv, _ = resolver_afectacion(
+                afectacion=afec_ind, codigo=codigo_afec, es_bonificacion=False, linea_num=idx,
+            )
+            if igv_l is None and afec_igv == 'GRAVADO' and not documento_gravado:
+                motivos.append(f'Línea {idx}: gravada sin IGV explícito.')
+            else:
+                igv_check = (
+                    (c_vt * tasa).quantize(Q8, rounding=ROUND_HALF_UP)
+                    if (igv_l is None and afec_igv == 'GRAVADO')
+                    else (igv_l if igv_l is not None else DECIMAL_CERO)
+                )
+                validar_igv_linea(igv=igv_check, base=c_vt, afectacion=afec_igv, linea_num=idx, tasa=tasa)
+        except ValidationError as exc:
+            motivos.extend(_mensajes_validacion(exc))
+
+    # Almacén activo
+    if almacenes_activos is None:
+        almacenes_activos = Almacen.objects.filter(empresa_id=captura.empresa_id, activo=True).exists()
+    if not almacenes_activos:
+        motivos.append('La empresa no cuenta con un almacén activo disponible.')
+
+    if motivos:
+        return {
+            'semaforo': 'REQUIERE_CORRECCION',
+            'puede_confirmar': False,
+            'pendientes_homologacion': pendientes_homo,
+            'motivos': list(dict.fromkeys(motivos)),
+            'resumen': resumen,
+        }
+    if pendientes_homo > 0:
+        return {
+            'semaforo': 'PENDIENTE_HOMOLOGACION',
+            'puede_confirmar': False,
+            'pendientes_homologacion': pendientes_homo,
+            'motivos': [f'Faltan {pendientes_homo} producto(s) por homologar.'],
+            'resumen': resumen,
+        }
+    return {
+        'semaforo': 'LISTO_PARA_CONFIRMAR',
+        'puede_confirmar': True,
+        'pendientes_homologacion': 0,
+        'motivos': [],
+        'resumen': resumen,
+    }
+
+
+def _rehomologar_detalles_borrador(
+    *,
+    doc: Documento,
+    captura: DocumentoCaptura,
+    empresa_id: int,
+) -> None:
+    """
+    Si el borrador previo tenía líneas sin producto pero el usuario ya registró sus equivalencias,
+    vincula el producto, recalcula cantidad_base / costo_unitario_pen y marca la incidencia como RESUELTA.
+    """
+    detalles_sin_prod = [
+        d for d in doc.detalles.select_related('tipo_operacion').all().order_by('linea', 'id')
+        if d.afecta_kardex_aplicado and d.producto_id is None
+    ]
+    if not detalles_sin_prod:
+        return
+
+    cabecera, detalles_captura = valores_captura(captura)
+    lineas_ordenadas = [fields for _, fields in sorted(detalles_captura.items())]
+    tercero = doc.tercero
+    if tercero is None:
+        from apps.documentos.clasificacion_captura import clasificar_comprobante as _clasif
+        clasif = _clasif(cabecera=cabecera, ruc_empresa=doc.empresa.ruc)
+        tercero = tercero_por_documento(
+            empresa_id=empresa_id,
+            documento=clasif['contraparte_documento'],
+            crear=False,
+            clase=doc.clase,
+        )
+
+    pendientes = []
+    for det in detalles_sin_prod:
+        idx = det.linea - 1
+        line_fields = lineas_ordenadas[idx] if 0 <= idx < len(lineas_ordenadas) else {}
+        cod_ext = (line_fields.get('codigo_externo') or '').strip()
+        desc_ext = (line_fields.get('descripcion') or det.descripcion_original or '').strip()
+        und_ext = (line_fields.get('unidad_medida') or 'NIU').strip()
+
+        resultado = homologar_linea(
+            empresa_id=empresa_id,
+            clase=doc.clase,
+            tercero=tercero,
+            codigo=cod_ext,
+            descripcion=desc_ext,
+            unidad=und_ext,
+        )
+        if resultado['estado'] != 'HOMOLOGADA' or resultado['producto'] is None:
+            pendientes.append(det.linea)
+            continue
+
+        prod = resultado['producto']
+        prod_und = resultado['producto_unidad']
+        factor = resultado['factor']
+        cant_base = (det.cantidad_original * factor).quantize(Q8, rounding=ROUND_HALF_UP)
+
+        costo_unitario_pen = det.costo_unitario_pen
+        if doc.clase != 'COMPRA':
+            costo_unitario_pen = None
+        elif cant_base > DECIMAL_CERO:
+            valor_linea_calc = det.cantidad_original * det.precio_unitario
+            porcentaje_no_recup = (Decimal('100.0000') - det.porcentaje_credito_fiscal_aplicado) / Decimal('100.0000')
+            costo_linea_doc = valor_linea_calc + (det.igv * porcentaje_no_recup)
+            costo_linea_pen = (
+                costo_linea_doc * doc.monto_tc
+                if doc.moneda_codigo_id == 'USD' and doc.monto_tc
+                else costo_linea_doc
+            )
+            costo_unitario_pen = (costo_linea_pen / cant_base).quantize(Q8, rounding=ROUND_HALF_UP)
+
+        detalle_origen = det.detalle_origen
+        if (
+            detalle_origen is None
+            and doc.tipo_comprobante.es_nota
+            and doc.documento_origen is not None
+            and det.tipo_operacion.naturaleza in ('ENTRADA', 'SALIDA')
+        ):
+            candidatas = list(doc.documento_origen.detalles.filter(producto=prod)[:2])
+            if len(candidatas) == 1:
+                detalle_origen = candidatas[0]
+
+        det.producto = prod
+        det.producto_unidad = prod_und
+        det.equivalencia = resultado['equivalencia']
+        det.factor_conversion = factor
+        det.cantidad_base = cant_base
+        det.costo_unitario_pen = costo_unitario_pen
+        det.detalle_origen = detalle_origen
+        det.save(update_fields=[
+            'producto', 'producto_unidad', 'equivalencia', 'factor_conversion',
+            'cantidad_base', 'costo_unitario_pen', 'detalle_origen',
+        ])
+
+        Incidencia.objects.filter(
+            empresa_id=empresa_id,
+            documento_id=doc.id,
+            documento_detalle_id=det.id,
+            tipo='PRODUCTO_SIN_HOMOLOGAR',
+            estado='PENDIENTE',
+        ).update(estado='RESUELTA', producto=prod)
+
+    if pendientes:
+        raise ValidationError({
+            'homologacion': (
+                f"Las líneas {', '.join(str(x) for x in pendientes)} aún no tienen producto homologado. "
+                "Registre la equivalencia antes de confirmar en Kardex."
+            )
+        })
+
+
+@transaction.atomic
+def aprobar_y_confirmar_captura(
+    *,
+    captura_id: int,
+    empresa_id: int,
+    usuario,
+    almacen_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Flujo atómico directo desde Captura hasta Kardex Valorizado:
+    1. Si no tiene borrador, lo genera (exigiendo 0 líneas sin homologar).
+    2. Si ya tenía borrador, re-vincula equivalencias pendientes si fueron registradas.
+    3. Aprueba revisión (REVISADO) si estaba pendiente y confirma en el motor Kardex.
+    """
+    from apps.documentos.services import confirmar_documento_validacion, revisar_documento
+
+    captura = (
+        DocumentoCaptura.objects.select_for_update(of=('self',))
+        .select_related('documento')
+        .filter(pk=captura_id, empresa_id=empresa_id)
+        .first()
+    )
+    if captura is None:
+        raise ValidationError({'captura': f'Captura #{captura_id} no encontrada para la empresa activa.'})
+
+    if captura.documento_id is None:
+        res_borrador = generar_borrador_desde_captura(
+            captura_id=captura.id,
+            empresa_id=empresa_id,
+            usuario=usuario,
+            almacen_id=almacen_id,
+        )
+        if res_borrador['lineas_sin_homologar'] > 0:
+            raise ValidationError({
+                'homologacion': (
+                    f"Quedan {res_borrador['lineas_sin_homologar']} incidencia(s) u homologación(es) pendiente(s). "
+                    "Resuélvalas antes de confirmar en Kardex."
+                )
+            })
+        captura.refresh_from_db(fields=['documento', 'estado_proceso'])
+        documento_id = res_borrador['documento_id']
+    else:
+        doc = (
+            Documento.objects.select_for_update(of=('self',))
+            .select_related('empresa', 'tipo_comprobante', 'documento_origen', 'tercero')
+            .filter(pk=captura.documento_id, empresa_id=empresa_id)
+            .first()
+        )
+        if doc is None:
+            raise ValidationError({'documento': 'El comprobante asociado no existe en la empresa activa.'})
+        if doc.estado != 'BORRADOR':
+            raise ValidationError({'estado': f'El comprobante ya se encuentra en estado {doc.estado}.'})
+        _rehomologar_detalles_borrador(doc=doc, captura=captura, empresa_id=empresa_id)
+        documento_id = doc.id
+
+    doc_actual = Documento.objects.filter(pk=documento_id, empresa_id=empresa_id).first()
+    if doc_actual is None:
+        raise ValidationError({'documento': 'No se encontró el comprobante generado.'})
+
+    if doc_actual.estado_revision != 'REVISADO':
+        revisar_documento(
+            documento_id=documento_id,
+            empresa_id=empresa_id,
+            usuario_id=usuario.id,
+            nuevo_estado_revision='REVISADO',
+            motivo='Aprobación y confirmación directa desde Captura y Homologación',
+        )
+
+    doc_confirmado = confirmar_documento_validacion(
+        documento_id=documento_id,
+        empresa_id=empresa_id,
+        usuario_id=usuario.id,
+    )
+
+    captura.estado_proceso = 'CONFIRMADO'
+    captura.save(update_fields=['estado_proceso'])
+
+    return {
+        'captura_id': captura.id,
+        'documento_id': doc_confirmado.id,
+        'serie_numero': f'{doc_confirmado.serie_normalizada}-{doc_confirmado.numero_normalizado}',
+        'estado': doc_confirmado.estado,
+        'estado_revision': doc_confirmado.estado_revision,
+        'mensaje': 'Comprobante aprobado y confirmado en Kardex exitosamente.',
+    }
+
+
+def aprobar_y_confirmar_lote_capturas(
+    *,
+    captura_ids: List[int],
+    empresa_id: int,
+    usuario,
+    almacen_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Aplica `aprobar_y_confirmar_captura` de forma aislada por cada captura seleccionada.
+    Cada captura es todo-o-nada contablemente; si una falla, las demás continúan.
+    """
+    ids_limpios = list(dict.fromkeys(int(cid) for cid in (captura_ids or [])))
+    if not ids_limpios:
+        raise ValidationError({'captura_ids': 'Seleccione al menos una captura para aprobar y confirmar.'})
+    if len(ids_limpios) > MAX_ARCHIVOS_LOTE_MIXTO:
+        raise ValidationError({'captura_ids': f'Máximo {MAX_ARCHIVOS_LOTE_MIXTO} capturas por confirmación en lote.'})
+
+    resultados: List[Dict[str, Any]] = []
+    confirmados = 0
+    errores = 0
+
+    for cid in ids_limpios:
+        try:
+            res = aprobar_y_confirmar_captura(
+                captura_id=cid,
+                empresa_id=empresa_id,
+                usuario=usuario,
+                almacen_id=almacen_id,
+            )
+            confirmados += 1
+            resultados.append({
+                'captura_id': cid,
+                'estado': 'CONFIRMADO',
+                'documento_id': res['documento_id'],
+                'serie_numero': res['serie_numero'],
+                'detalle': res['mensaje'],
+            })
+        except ValidationError as exc:
+            errores += 1
+            resultados.append({
+                'captura_id': cid,
+                'estado': 'ERROR',
+                'documento_id': None,
+                'serie_numero': None,
+                'detalle': _texto_validacion(exc),
+            })
+        except Exception as exc:  # noqa: BLE001
+            logger.exception('Error inesperado confirmando captura #%s', cid)
+            errores += 1
+            resultados.append({
+                'captura_id': cid,
+                'estado': 'ERROR',
+                'documento_id': None,
+                'serie_numero': None,
+                'detalle': f'Error inesperado: {exc}',
+            })
+
+    return {
+        'total_solicitados': len(ids_limpios),
+        'confirmados': confirmados,
+        'errores': errores,
+        'resultados': resultados,
+    }
+
+
+def contar_archivos_ocr_en_lote(archivos: List[Any]) -> int:
+    """Cuenta cuántos archivos requerirán OCR (PDF, imágenes o escáner) sin romper los punteros de lectura."""
+    total_ocr = 0
+    for f in archivos or []:
+        nombre = (getattr(f, 'name', '') or '').lower()
+        ext = os.path.splitext(nombre)[1]
+        if ext in ('.pdf', '.jpg', '.jpeg', '.png', '.tif', '.tiff'):
+            total_ocr += 1
+        elif ext == '.zip':
+            try:
+                pos = f.tell() if hasattr(f, 'tell') else 0
+                raw = f.read()
+                if hasattr(f, 'seek'):
+                    f.seek(pos)
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir() or '__MACOSX' in info.filename:
+                            continue
+                        base = os.path.basename(info.filename.replace('\\', '/'))
+                        if not base or base.startswith('.'):
+                            continue
+                        ext_entry = os.path.splitext(base.lower())[1]
+                        if ext_entry in ('.pdf', '.jpg', '.jpeg', '.png', '.tif', '.tiff'):
+                            total_ocr += 1
+            except Exception:
+                pass
+    return total_ocr
+
+
+def _resultado_error_lote(nombre: str, detalle: str, tipo: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        'nombre_archivo': nombre,
+        'tipo': tipo,
+        'estado': 'ERROR',
+        'captura_id': None,
+        'serie_numero': None,
+        'pendientes_homologacion': None,
+        'semaforo': 'REQUIERE_CORRECCION',
+        'detalle': detalle,
+    }
+
+
+def procesar_lote_capturas_mixto(
+    *,
+    empresa_id: int,
+    usuario,
+    archivos: List[Any],
+    on_progreso=None,
+) -> Dict[str, Any]:
+    """
+    Procesa un lote unificado de XML, PDF, Imágenes (.jpg/.png), Escáner (.tif/.tiff) y ZIPs mixtos.
+    Tolerante a fallos parciales: un archivo dañado o ilegible se reporta como ERROR sin detener el lote.
+    """
+    max_bytes = int(getattr(settings, 'CAPTURA_MAX_BYTES', 10 * 1024 * 1024))
+    max_mb = max_bytes // (1024 * 1024)
+
+    resultados: List[Dict[str, Any]] = []
+    items_a_procesar: List[Tuple[str, str, Any]] = []
+    ultima_captura_id: Optional[int] = None
+    conteo_ocr = 0
+
+    for f in archivos:
+        nombre_f = getattr(f, 'name', '') or 'archivo'
+        ext = os.path.splitext(nombre_f.lower())[1]
+
+        if ext == '.zip':
+            size_f = getattr(f, 'size', None)
+            if size_f is None and hasattr(f, 'seek'):
+                f.seek(0, os.SEEK_END)
+                size_f = f.tell()
+                f.seek(0)
+            if size_f and size_f > max_bytes * 5:
+                resultados.append(_resultado_error_lote(nombre_f, f'El archivo ZIP supera el tamaño máximo ({max_mb * 5} MB).'))
+                continue
+            if size_f == 0:
+                resultados.append(_resultado_error_lote(nombre_f, 'El archivo ZIP está vacío.'))
+                continue
+
+            try:
+                if hasattr(f, 'seek'):
+                    f.seek(0)
+                zip_content = f.read()
+                zf = zipfile.ZipFile(io.BytesIO(zip_content))
+            except Exception as exc:
+                resultados.append(_resultado_error_lote(nombre_f, f'El archivo no es un ZIP válido o está dañado: {exc}'))
+                continue
+
+            infolist = zf.infolist()
+            if len(infolist) > MAX_ARCHIVOS_LOTE_MIXTO:
+                resultados.append(_resultado_error_lote(
+                    nombre_f, f'El ZIP contiene más de {MAX_ARCHIVOS_LOTE_MIXTO} entradas.',
+                ))
+                continue
+
+            total_descomprimido = sum(info.file_size for info in infolist)
+            if total_descomprimido > MAX_ZIP_DESCOMPRIMIDO_MIXTO_BYTES:
+                resultados.append(_resultado_error_lote(
+                    nombre_f, 'El ZIP descomprimido supera el límite de seguridad de 50 MB.',
+                ))
+                continue
+
+            entradas_validas = []
+            for info in infolist:
+                if info.is_dir():
+                    continue
+                base_name = os.path.basename(info.filename.replace('\\', '/'))
+                if not base_name or base_name.startswith('.') or '__MACOSX' in info.filename:
+                    continue
+                ext_e = os.path.splitext(base_name.lower())[1]
+                tipo_e = EXTENSION_A_TIPO_CAPTURA.get(ext_e)
+                if tipo_e:
+                    entradas_validas.append((info, base_name, tipo_e))
+
+            if not entradas_validas:
+                resultados.append(_resultado_error_lote(
+                    nombre_f, 'El archivo ZIP no contiene comprobantes XML, PDF ni imágenes válidas.',
+                ))
+                continue
+
+            for info, base_name, tipo_e in entradas_validas:
+                if len(items_a_procesar) >= MAX_ARCHIVOS_LOTE_MIXTO:
+                    resultados.append(_resultado_error_lote(
+                        base_name, f'Se superó el máximo de {MAX_ARCHIVOS_LOTE_MIXTO} archivos por lote.', tipo_e,
+                    ))
+                    continue
+                if tipo_e != 'XML':
+                    if conteo_ocr >= MAX_OCR_POR_LOTE:
+                        resultados.append(_resultado_error_lote(
+                            base_name, f'Se superó el máximo de {MAX_OCR_POR_LOTE} PDFs/imágenes por lote.', tipo_e,
+                        ))
+                        continue
+                    conteo_ocr += 1
+                try:
+                    entry_bytes = zf.read(info)
+                    file_obj = SimpleUploadedFile(name=base_name, content=entry_bytes, content_type='application/octet-stream')
+                    items_a_procesar.append((base_name, tipo_e, file_obj))
+                except Exception as exc:
+                    resultados.append(_resultado_error_lote(
+                        base_name, f'Error al extraer del ZIP: {exc}', tipo_e,
+                    ))
+
+        elif ext in EXTENSION_A_TIPO_CAPTURA:
+            tipo_c = EXTENSION_A_TIPO_CAPTURA[ext]
+            if len(items_a_procesar) >= MAX_ARCHIVOS_LOTE_MIXTO:
+                resultados.append(_resultado_error_lote(
+                    nombre_f, f'Se superó el máximo de {MAX_ARCHIVOS_LOTE_MIXTO} archivos por lote.', tipo_c,
+                ))
+                continue
+            if tipo_c != 'XML':
+                if conteo_ocr >= MAX_OCR_POR_LOTE:
+                    resultados.append(_resultado_error_lote(
+                        nombre_f, f'Se superó el máximo de {MAX_OCR_POR_LOTE} PDFs/imágenes por lote.', tipo_c,
+                    ))
+                    continue
+                conteo_ocr += 1
+            items_a_procesar.append((nombre_f, tipo_c, f))
+        else:
+            resultados.append(_resultado_error_lote(
+                nombre_f,
+                f"Extensión '{ext or '(sin extensión)'}' no permitida (permitidas: .xml, .pdf, .jpg, .jpeg, .png, .tif, .tiff, .zip).",
+            ))
+
+    empresa = Empresa.objects.filter(pk=empresa_id).first()
+    tiene_almacen = Almacen.objects.filter(empresa_id=empresa_id, activo=True).exists()
+    total_items = len(items_a_procesar)
+
+    for idx, (nombre_orig, tipo_captura, file_obj) in enumerate(items_a_procesar, start=1):
+        if on_progreso is not None:
+            on_progreso('PROCESANDO_ARCHIVOS', f'Procesando {idx}/{total_items}: {nombre_orig}', idx - 1, total_items)
+        try:
+            if hasattr(file_obj, 'seek'):
+                file_obj.seek(0)
+            nombre_saneado = validar_archivo_captura(file_obj, tipo_captura)
+            if hasattr(file_obj, 'seek'):
+                file_obj.seek(0)
+
+            captura, fue_creado = procesar_subida_captura(
+                empresa_id=empresa_id,
+                usuario=usuario,
+                archivo=file_obj,
+                tipo=tipo_captura,
+                nombre_archivo=nombre_saneado,
+            )
+            estado_op = evaluar_estado_operativo_captura(
+                captura, empresa=empresa, almacenes_activos=tiene_almacen,
+            )
+
+            estado_item = 'NUEVO' if fue_creado else 'DUPLICADO_REUTILIZADO'
+            detalle_item = (
+                'Procesado correctamente.'
+                if fue_creado
+                else 'Archivo idéntico detectado (SHA-256 ya existente), reutilizando captura.'
+            )
+
+            resultados.append({
+                'nombre_archivo': nombre_orig,
+                'tipo': tipo_captura,
+                'estado': estado_item,
+                'captura_id': captura.id,
+                'serie_numero': estado_op['resumen'].get('serie_numero') or None,
+                'pendientes_homologacion': estado_op['pendientes_homologacion'],
+                'semaforo': estado_op['semaforo'],
+                'detalle': detalle_item,
+            })
+            ultima_captura_id = captura.id
+        except ValidationError as exc:
+            resultados.append(_resultado_error_lote(nombre_orig, _texto_validacion(exc), tipo_captura))
+        except Exception as exc:  # noqa: BLE001
+            resultados.append(_resultado_error_lote(nombre_orig, str(exc), tipo_captura))
+        finally:
+            if on_progreso is not None:
+                on_progreso('PROCESANDO_ARCHIVOS', f'Procesado {idx}/{total_items}: {nombre_orig}', idx, total_items)
+
+    return {
+        'total_procesados': len(resultados),
+        'nuevos': sum(1 for r in resultados if r['estado'] == 'NUEVO'),
+        'duplicados': sum(1 for r in resultados if r['estado'] == 'DUPLICADO_REUTILIZADO'),
+        'errores': sum(1 for r in resultados if r['estado'] == 'ERROR'),
         'ultima_captura_id': ultima_captura_id,
         'resultados': resultados,
     }
