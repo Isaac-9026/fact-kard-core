@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
 import { useToast } from '../../context/useToast';
 import {
@@ -43,6 +44,8 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Select } from '../../components/ui/select';
+import { TableSkeleton } from '../../components/ui/skeleton';
+import { EmptyState } from '../../components/ui/empty-state';
 import { Label } from '../../components/ui/label';
 import { formatearDecimal } from '../../utils/decimal';
 
@@ -57,6 +60,7 @@ const formatMoney = (val: string | null | undefined): string => formatear(val, 2
 
 export const KardexPage: React.FC = () => {
   const { empresaActiva } = useAuth();
+  const navigate = useNavigate();
 
   // Catálogos para filtros
   const [productos, setProductos] = useState<Producto[]>([]);
@@ -212,10 +216,7 @@ export const KardexPage: React.FC = () => {
         }${empresaActiva?.ruc ? ` · RUC: ${empresaActiva.ruc}` : ''}`}
         icon={BookOpenCheck}
         badge={
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <Badge variant="info" size="xs">Fase 8 · Bloque 5</Badge>
-            <Badge variant="success" size="xs" dot>Formato 13.1</Badge>
-          </div>
+          <Badge variant="success" size="xs" dot>Formato 13.1</Badge>
         }
       />
 
@@ -499,20 +500,24 @@ export const KardexPage: React.FC = () => {
         </div>
 
         {loading ? (
-          <div className="py-20 flex flex-col items-center justify-center text-slate-500">
-            <Loader2 className="h-8 w-8 animate-spin text-slate-900 mb-3" />
-            <p className="text-xs font-medium">Procesando y valorizando movimientos de Kardex...</p>
+          <div className="p-3">
+            <TableSkeleton rows={7} columns={8} numericColumns={[4, 5, 6, 7]} />
           </div>
         ) : movimientos.length === 0 && !saldoInicial.mostrar ? (
-          <div className="py-16 text-center">
-            <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2.5">
-              <Inbox className="h-5 w-5" />
-            </div>
-            <h3 className="text-xs font-semibold text-slate-900">No se encontraron movimientos registrados</h3>
-            <p className="text-xs text-slate-600 max-w-md mx-auto mt-0.5">
-              No hay operaciones registradas para los filtros seleccionados o el producto aún no tiene movimientos confirmados.
-            </p>
-          </div>
+          <EmptyState
+            icon={<Inbox className="h-5 w-5" />}
+            title="No se encontraron movimientos registrados"
+            description="No hay operaciones registradas para los filtros seleccionados o el producto aún no tiene movimientos confirmados."
+            action={{
+              label: 'Limpiar filtros',
+              onClick: handleLimpiarFiltros,
+              icon: <RotateCcw className="h-3.5 w-3.5 mr-1.5" />,
+            }}
+            secondaryAction={{
+              label: 'Ir a Comprobantes',
+              onClick: () => navigate('/comprobantes'),
+            }}
+          />
         ) : (
           <div className="overflow-x-auto max-h-[640px] relative">
             <table className="w-full text-sm text-left border-collapse">

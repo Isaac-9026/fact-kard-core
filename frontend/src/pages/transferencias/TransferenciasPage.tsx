@@ -29,6 +29,8 @@ import { Badge } from '../../components/ui/badge'
 import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
 import { Label } from '../../components/ui/label'
+import { TableSkeleton } from '../../components/ui/skeleton'
+import { EmptyState } from '../../components/ui/empty-state'
 import { diferirCarga } from '../../utils/efectos'
 import { useSoloConsulta } from '../../hooks/useSoloConsulta'
 import { useToast } from '../../context/useToast'
@@ -70,7 +72,6 @@ export const TransferenciasPage: React.FC = () => {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setErrorState] = useState<string | null>(null)
-  const [success, setSuccessState] = useState<string | null>(null)
 
   const setError = useCallback(
     (msg: string | null) => {
@@ -82,7 +83,6 @@ export const TransferenciasPage: React.FC = () => {
 
   const setSuccess = useCallback(
     (msg: string | null) => {
-      setSuccessState(msg)
       if (msg) toast.success(msg)
     },
     [toast]
@@ -206,7 +206,7 @@ export const TransferenciasPage: React.FC = () => {
           empresaActiva?.razon_social ?? 'la empresa activa'
         }.`}
         icon={<ArrowLeftRight className="h-5 w-5" />}
-        badge={<Badge variant="info">Fase 7 • Motor Kardex</Badge>}
+        badge={<Badge variant="info">Motor Kardex</Badge>}
         actions={
           <Button variant="outline" size="sm" onClick={cargar} isLoading={loading}>
             <RotateCcw className="h-4 w-4 mr-1.5" /> Actualizar
@@ -221,16 +221,6 @@ export const TransferenciasPage: React.FC = () => {
         >
           <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
           <span className="font-medium leading-relaxed">{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-700 animate-in fade-in"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-          <span className="font-medium leading-relaxed">{success}</span>
         </div>
       )}
 
@@ -392,7 +382,19 @@ export const TransferenciasPage: React.FC = () => {
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <Table>
+          {loading && transferencias.length === 0 ? (
+            <div className="p-3">
+              <TableSkeleton rows={4} columns={6} numericColumns={[0, 1, 3]} />
+            </div>
+          ) : transferencias.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<ArrowLeftRight className="h-5 w-5" />}
+              title="Sin traslados registrados"
+              description="Registra un traslado en borrador arriba y confírmalo para mover stock entre almacenes sin alterar el CPP global."
+            />
+          ) : (
+          <Table sticky containerClassName="border-0 shadow-none rounded-none">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-16"># ID</TableHead>
@@ -404,14 +406,7 @@ export const TransferenciasPage: React.FC = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {transferencias.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-slate-400 text-xs">
-                    No hay traslados registrados para esta empresa.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                transferencias.map((t) => (
+              {transferencias.map((t) => (
                   <TableRow key={t.id}>
                     <TableCell numeric className="font-bold text-slate-900">
                       #{t.id}
@@ -454,10 +449,10 @@ export const TransferenciasPage: React.FC = () => {
                       )}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
+                ))}
             </TableBody>
           </Table>
+          )}
         </CardContent>
       </Card>
     </div>

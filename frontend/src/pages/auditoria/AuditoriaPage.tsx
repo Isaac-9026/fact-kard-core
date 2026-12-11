@@ -32,6 +32,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '.
 import { Badge } from '../../components/ui/badge'
 import { Input } from '../../components/ui/input'
 import { Modal } from '../../components/ui/modal'
+import { TableSkeleton } from '../../components/ui/skeleton'
+import { EmptyState } from '../../components/ui/empty-state'
 
 const ENTIDADES_COMUNES = ['DOCUMENTO', 'MOVIMIENTO', 'CIERRE', 'PERIODO', 'NOTA_INTERNA', 'SALDO_INICIAL']
 const ACCIONES_COMUNES = ['CREAR', 'MODIFICAR', 'ELIMINAR', 'EXTORNO']
@@ -282,21 +284,30 @@ export const AuditoriaPage: React.FC = () => {
       <Card>
         <CardContent className="p-0">
           {isLoading ? (
-            <div className="flex flex-col items-center justify-center p-12 text-slate-400 text-xs">
-              <div className="h-6 w-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mb-3" />
-              <span>Cargando eventos de auditoría inmutable...</span>
+            <div className="p-3">
+              <TableSkeleton rows={7} columns={7} numericColumns={[0, 1, 5]} />
             </div>
           ) : logs.length === 0 ? (
-            <div className="p-12 text-center text-xs text-slate-500">
-              <p className="font-semibold text-sm text-slate-700 mb-1">No se encontraron registros de auditoría</p>
-              <p>
-                {filtroEntidad || filtroAccion
+            <EmptyState
+              icon={<ShieldCheck className="h-5 w-5" />}
+              title="No se encontraron registros de auditoría"
+              description={
+                filtroEntidad || filtroAccion
                   ? 'Intenta ajustar o limpiar los filtros de búsqueda.'
-                  : 'No se han registrado operaciones para esta empresa activa.'}
-              </p>
-            </div>
+                  : 'No se han registrado operaciones para esta empresa activa.'
+              }
+              action={
+                filtroEntidad || filtroAccion
+                  ? {
+                      label: 'Limpiar filtros',
+                      onClick: handleClearFilters,
+                      icon: <RotateCcw className="h-3.5 w-3.5 mr-1.5" />,
+                    }
+                  : undefined
+              }
+            />
           ) : (
-            <Table containerClassName="border-0 shadow-none rounded-none max-h-[580px]">
+            <Table sticky containerClassName="border-0 shadow-none rounded-none max-h-[580px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-20">ID</TableHead>
@@ -314,7 +325,7 @@ export const AuditoriaPage: React.FC = () => {
                   const hasJsonDiff = !!(log.valor_anterior || log.valor_nuevo)
                   return (
                     <TableRow key={log.id}>
-                      <TableCell className="w-20 font-mono font-semibold text-slate-900 text-xs">
+                      <TableCell className="w-20 font-mono tabular-nums font-semibold text-slate-900 text-xs">
                         #{log.id}
                       </TableCell>
                       <TableCell className="w-48 text-slate-600 text-xs whitespace-nowrap font-mono tabular-nums">
@@ -336,7 +347,7 @@ export const AuditoriaPage: React.FC = () => {
                           {log.entidad}
                         </code>
                       </TableCell>
-                      <TableCell className="w-24 text-center font-mono font-medium text-xs text-slate-600">
+                      <TableCell className="w-24 text-center font-mono tabular-nums font-medium text-xs text-slate-600">
                         {log.registro_id !== null && log.registro_id !== undefined ? `#${log.registro_id}` : '—'}
                       </TableCell>
                       <TableCell className="min-w-[200px] max-w-xs truncate text-slate-600 text-xs" title={log.motivo || undefined}>
