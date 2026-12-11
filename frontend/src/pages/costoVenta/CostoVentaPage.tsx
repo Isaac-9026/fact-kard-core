@@ -7,7 +7,7 @@
  * empresa, para un mes o un rango de meses. Los importes salen del Kardex (backend): esta
  * pantalla no calcula costos, solo los muestra. Exportación a Excel generada por el backend.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Calculator, CheckCircle2, AlertTriangle, Search, Info, CalendarRange, CalendarDays, Eye, EyeOff } from 'lucide-react'
 import {
   obtenerCostoVenta, type CostoVentaResponse, type FilaCostoVenta,
@@ -15,6 +15,7 @@ import {
 import { obtenerPeriodos, type Periodo } from '../../api/periodos'
 import { getProductos, type Producto } from '../../api/inventario'
 import { useAuth } from '../../context/useAuth'
+import { useToast } from '../../context/useToast'
 import { PageHeader } from '../../components/ui/page-header'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
 import { Button } from '../../components/ui/button'
@@ -146,8 +147,16 @@ export function CostoVentaPage() {
   const [producto, setProducto] = useState<number | ''>('')
   const [datos, setDatos] = useState<CostoVentaResponse | null>(null)
   const [seleccionado, setSeleccionado] = useState<number | null>(null)
+  const toast = useToast()
   const [cargando, setCargando] = useState(false)
-  const [error, setError] = useState<string[] | null>(null)
+  const [error, setErrorState] = useState<string[] | null>(null)
+  const setError = useCallback(
+    (msgs: string[] | null) => {
+      setErrorState(msgs)
+      if (msgs && msgs.length > 0) toast.error(msgs)
+    },
+    [toast]
+  )
   const [modo, setModo] = useState<'RANGO' | 'ANIO'>('RANGO')
   const [verComparacion, setVerComparacion] = useState(false)
 
@@ -163,7 +172,7 @@ export function CostoVentaPage() {
       })
       .catch((e) => activo && setError(mensajesDeErrorApi(e, 'No se pudieron cargar los períodos.')))
     return () => { activo = false }
-  }, [empresaActiva?.id])
+  }, [empresaActiva?.id, setError])
 
   const periodosOrdenados = useMemo(() => [...periodos].sort((a, b) => b.orden - a.orden), [periodos])
 

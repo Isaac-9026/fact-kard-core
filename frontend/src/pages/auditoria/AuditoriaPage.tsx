@@ -12,6 +12,7 @@ import {
   Check,
 } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
+import { useToast } from '../../context/useToast'
 import { getAuditoriaPaginadaApi, type AuditoriaItem } from '../../api/auditoria'
 import { diferirCarga } from '../../utils/efectos'
 import { Paginacion } from '../../components/ui/paginacion'
@@ -37,9 +38,17 @@ const ACCIONES_COMUNES = ['CREAR', 'MODIFICAR', 'ELIMINAR', 'EXTORNO']
 
 export const AuditoriaPage: React.FC = () => {
   const { empresaActiva } = useAuth()
+  const toast = useToast()
   const [logs, setLogs] = useState<AuditoriaItem[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsgState] = useState<string | null>(null)
+  const setErrorMsg = useCallback(
+    (msg: string | null) => {
+      setErrorMsgState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
 
   // Filtros
   const [filtroEntidad, setFiltroEntidad] = useState<string>('')
@@ -80,7 +89,7 @@ export const AuditoriaPage: React.FC = () => {
     } finally {
       setIsLoading(false)
     }
-  }, [empresaActiva, filtroEntidad, filtroAccion, page])
+  }, [empresaActiva, filtroEntidad, filtroAccion, page, setErrorMsg])
 
   useEffect(() => {
     diferirCarga(fetchAuditoria)

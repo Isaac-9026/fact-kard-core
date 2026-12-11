@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { AlertCircle, CheckCircle2, Link2, Loader2, RefreshCw, ScanLine, Trash2, X } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
 import { useSoloConsulta } from '../../hooks/useSoloConsulta';
+import { useToast } from '../../context/useToast';
+import { useConfirm } from '../../context/useConfirm';
 import {
   aprobarYConfirmarCapturas,
   eliminarCaptura,
@@ -45,12 +47,30 @@ export const CapturaHomologacionPage: React.FC = () => {
   const { usuario, empresaActiva } = useAuth();
   const soloConsulta = useSoloConsulta();
   const esAdmin = Boolean(usuario?.es_admin_global) || empresaActiva?.rol === 'ADMIN';
+  const toast = useToast();
+  const confirmar = useConfirm();
 
   const [activeTab, setActiveTab] = useState<'bandeja' | 'equivalencias'>('bandeja');
   const [cargando, setCargando] = useState(false);
   const [subiendo, setSubiendo] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsgState] = useState<string | null>(null);
+  const [successMsg, setSuccessMsgState] = useState<string | null>(null);
+
+  const setErrorMsg = useCallback(
+    (msg: string | null) => {
+      setErrorMsgState(msg);
+      if (msg) toast.error(msg);
+    },
+    [toast]
+  );
+
+  const setSuccessMsg = useCallback(
+    (msg: string | null) => {
+      setSuccessMsgState(msg);
+      if (msg) toast.success(msg);
+    },
+    [toast]
+  );
 
   // Datos principales
   const [capturas, setCapturas] = useState<DocumentoCaptura[]>([]);
@@ -110,7 +130,7 @@ export const CapturaHomologacionPage: React.FC = () => {
     } finally {
       setCargando(false);
     }
-  }, [empresaActiva?.id]);
+  }, [empresaActiva?.id, setErrorMsg]);
 
   useEffect(() => {
     let cancelado = false;
@@ -159,7 +179,7 @@ export const CapturaHomologacionPage: React.FC = () => {
       cancelado = true;
       window.clearInterval(timer);
     };
-  }, [trabajoActivoId, cargarTodo]);
+  }, [trabajoActivoId, cargarTodo, setErrorMsg, setSuccessMsg]);
 
   const abrirCaptura = useCallback(async (id: number) => {
     setErrorMsg(null);
@@ -169,7 +189,7 @@ export const CapturaHomologacionPage: React.FC = () => {
     } catch (err) {
       setErrorMsg(mensajesDeErrorApi(err, 'No se pudo cargar el detalle del comprobante.').join(' '));
     }
-  }, []);
+  }, [setErrorMsg]);
 
   const refrescarBandejaYDetalle = useCallback(
     async (capturaId?: number) => {
@@ -213,7 +233,13 @@ export const CapturaHomologacionPage: React.FC = () => {
       ids.length === 1
         ? '¿Aprobar revisión y confirmar este comprobante directamente en el Kardex Valorizado?'
         : `¿Aprobar revisión y confirmar ${ids.length} comprobantes directamente en el Kardex Valorizado?`;
-    if (!window.confirm(msg)) return;
+    const ok = await confirmar({
+      titulo: 'Confirmar en Kardex Valorizado',
+      descripcion: msg,
+      textoConfirmar: ids.length === 1 ? 'Aprobar y Confirmar' : `Confirmar (${ids.length})`,
+      variante: 'success',
+    });
+    if (!ok) return;
 
     setErrorMsg(null);
     setSuccessMsg(null);

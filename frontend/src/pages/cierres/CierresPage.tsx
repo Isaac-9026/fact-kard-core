@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { diferirCarga } from '../../utils/efectos';
 import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
 import {
   compararCierres,
   descargarSustentoPdfCierre,
@@ -59,6 +60,7 @@ const isNonZero = (val?: string | number | null) => {
 
 export const CierresPage: React.FC = () => {
   const { empresaActiva, usuario } = useAuth();
+  const toast = useToast();
   const admin = Boolean(usuario?.es_admin_global || empresaActiva?.rol === 'ADMIN');
   const [periodos, setPeriodos] = useState<Periodo[]>([]);
   const [cierres, setCierres] = useState<CierrePeriodo[]>([]);
@@ -66,8 +68,24 @@ export const CierresPage: React.FC = () => {
   const [seleccion, setSeleccion] = useState<CierrePeriodo | null>(null);
   const [diferencias, setDiferencias] = useState<DiferenciaCierre[]>([]);
   const [ocupado, setOcupado] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [mensaje, setMensaje] = useState<string | null>(null);
+  const [error, setErrorState] = useState<string | null>(null);
+  const [mensaje, setMensajeState] = useState<string | null>(null);
+
+  const setError = useCallback(
+    (msg: string | null) => {
+      setErrorState(msg);
+      if (msg) toast.error(msg);
+    },
+    [toast]
+  );
+
+  const setMensaje = useCallback(
+    (msg: string | null) => {
+      setMensajeState(msg);
+      if (msg) toast.success(msg);
+    },
+    [toast]
+  );
   const [reapertura, setReapertura] = useState(estadoReaperturaInicial);
   const [modalCierreAbierto, setModalCierreAbierto] = useState(false);
   const [copiado, setCopiado] = useState(false);
@@ -90,7 +108,7 @@ export const CierresPage: React.FC = () => {
     } finally {
       setOcupado(false);
     }
-  }, [empresaId]);
+  }, [empresaId, setError]);
 
   useEffect(() => {
     diferirCarga(cargar);

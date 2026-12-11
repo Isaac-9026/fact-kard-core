@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo, useCallback, type FormEvent } from 'react';
 import { useAuth } from '../../context/useAuth';
+import { useToast } from '../../context/useToast';
 import {
   obtenerKardexValorizado,
   exportarKardexExcel,
@@ -78,8 +79,16 @@ export const KardexPage: React.FC = () => {
   const [resumen, setResumen] = useState<KardexResumen | null>(null);
   const [saldosIniciales, setSaldosIniciales] = useState<SaldoInicialProducto[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const toast = useToast();
   const [exporting, setExporting] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorState] = useState<string | null>(null);
+  const setError = useCallback(
+    (msg: string | null) => {
+      setErrorState(msg);
+      if (msg) toast.error(msg);
+    },
+    [toast]
+  );
   // Última consulta aplicada (filtros + página) y total de movimientos del rango.
   const [consulta, setConsulta] = useState<{ filtros: KardexFiltros; page: number }>({ filtros: {}, page: 1 });
   const [totalMovimientos, setTotalMovimientos] = useState(0);
@@ -112,7 +121,7 @@ export const KardexPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setError]);
 
   // Carga inicial de catálogos y del reporte de la empresa activa.
   useEffect(() => {
@@ -167,7 +176,7 @@ export const KardexPage: React.FC = () => {
       await exportarKardexExcel(consulta.filtros);
     } catch (err) {
       console.error('Error al exportar Excel', err);
-      alert('Error al generar el archivo Excel. Por favor intente nuevamente.');
+      toast.error('Error al generar el archivo Excel. Por favor intente nuevamente.');
     } finally {
       setExporting(false);
     }

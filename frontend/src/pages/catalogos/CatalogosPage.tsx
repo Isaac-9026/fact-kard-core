@@ -48,12 +48,21 @@ import {
   type NuevoTipoCambioForm,
 } from '../../utils/tipoCambioForm'
 import { useSoloConsulta } from '../../hooks/useSoloConsulta'
+import { useToast } from '../../context/useToast'
 
 export const CatalogosPage: React.FC = () => {
   const soloConsulta = useSoloConsulta()
+  const toast = useToast()
   const [activeTab, setActiveTab] = useState<string>('tc')
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorState] = useState<string | null>(null)
+  const setError = useCallback(
+    (msg: string | null) => {
+      setErrorState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
   const [searchTerm, setSearchTerm] = useState('')
 
   // Data states
@@ -100,7 +109,7 @@ export const CatalogosPage: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [setError])
 
   // Carga inicial
   useEffect(() => {
@@ -133,7 +142,7 @@ export const CatalogosPage: React.FC = () => {
     try {
       payload = payloadTipoCambio(nuevoTc)
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Fecha de publicación inválida.')
+      toast.error(err instanceof Error ? err.message : 'Fecha de publicación inválida.')
       return
     }
     setGuardandoTc(true)
@@ -143,15 +152,9 @@ export const CatalogosPage: React.FC = () => {
       setTiposCambio((prev) => [creado, ...prev])
       setModalTcOpen(false)
       setNuevoTc(nuevoTipoCambioInicial())
+      toast.success('Tipo de cambio registrado exitosamente.')
     } catch (err: unknown) {
-      const respData = (err as { response?: { data?: Record<string, string[] | string> } })?.response?.data
-      let msg = 'Error al registrar el tipo de cambio.'
-      if (respData) {
-        msg = Object.entries(respData)
-          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(' ') : v}`)
-          .join(' | ')
-      }
-      alert(msg)
+      toast.apiError(err, 'Error al registrar el tipo de cambio.')
     } finally {
       setGuardandoTc(false)
     }

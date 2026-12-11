@@ -2,11 +2,12 @@
  * Bloque 16 — Registro de ventas y Registro de compras por período (reporte comercial interno,
  * no es PLE/SIRE). Pantalla con filtros y descarga Excel generada por el backend.
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { BookText, FileDown, Search } from 'lucide-react'
 import { descargarRegistroExcel, obtenerRegistro, type RegistroComercial } from '../../api/finanzas'
 import { obtenerPeriodos, type Periodo } from '../../api/periodos'
 import { useAuth } from '../../context/useAuth'
+import { useToast } from '../../context/useToast'
 import { PageHeader } from '../../components/ui/page-header'
 import { Card, CardContent } from '../../components/ui/card'
 import { Button } from '../../components/ui/button'
@@ -30,8 +31,16 @@ export function RegistroComercialPage() {
   const [estado, setEstado] = useState('')
   const [datos, setDatos] = useState<RegistroComercial | null>(null)
   const [cargando, setCargando] = useState(false)
+  const toast = useToast()
   const [exportando, setExportando] = useState(false)
-  const [error, setError] = useState<string[] | null>(null)
+  const [error, setErrorState] = useState<string[] | null>(null)
+  const setError = useCallback(
+    (msgs: string[] | null) => {
+      setErrorState(msgs)
+      if (msgs && msgs.length > 0) toast.error(msgs)
+    },
+    [toast]
+  )
 
   useEffect(() => {
     if (!empresaActiva?.id) return

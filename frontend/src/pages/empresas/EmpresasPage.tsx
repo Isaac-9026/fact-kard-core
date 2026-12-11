@@ -45,6 +45,7 @@ import {
   type Moneda,
 } from '../../api/empresas'
 import { useAuth } from '../../context/useAuth'
+import { useToast } from '../../context/useToast'
 import { PageHeader } from '../../components/ui/page-header'
 import { Button } from '../../components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/card'
@@ -81,13 +82,30 @@ export const EmpresasPage: React.FC = () => {
   } = useAuth()
   const esAdminActiva = Boolean(usuario?.es_admin_global || empresaActiva?.rol === 'ADMIN')
   const esAdminGlobal = Boolean(usuario?.es_admin_global)
+  const toast = useToast()
   const [monedas, setMonedas] = useState<Moneda[]>([])
   const [establecimientos, setEstablecimientos] = useState<Establecimiento[]>([])
   const [config, setConfig] = useState<ConfigEmpresa | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
+  const [error, setErrorState] = useState('')
+  const [success, setSuccessState] = useState('')
+
+  const setError = useCallback(
+    (msg: string) => {
+      setErrorState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
+
+  const setSuccess = useCallback(
+    (msg: string) => {
+      setSuccessState(msg)
+      if (msg) toast.success(msg)
+    },
+    [toast]
+  )
   const [mostrarEmpresa, setMostrarEmpresa] = useState(false)
   const [editando, setEditando] = useState<number | null>(null)
   const [activeTab, setActiveTab] = useState('empresas')
@@ -222,7 +240,7 @@ export const EmpresasPage: React.FC = () => {
       }
     }
     void cargar()
-  }, [refrescarEmpresasDisponibles])
+  }, [refrescarEmpresasDisponibles, setError])
 
   useEffect(() => {
     const cargar = async () => {
@@ -239,7 +257,7 @@ export const EmpresasPage: React.FC = () => {
       }
     }
     diferirCarga(cargar)
-  }, [cargarDatosEmpresa, empresaActiva])
+  }, [cargarDatosEmpresa, empresaActiva, setError])
 
   const ejecutar = async (accion: () => Promise<void>, mensaje: string) => {
     setSaving(true)

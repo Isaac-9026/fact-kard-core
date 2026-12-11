@@ -24,6 +24,7 @@ import {
 } from '../../api/kardex'
 import { getProductos, type Producto } from '../../api/inventario'
 import { useAuth } from '../../context/useAuth'
+import { useToast } from '../../context/useToast'
 import { PageHeader } from '../../components/ui/page-header'
 import { Button } from '../../components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/card'
@@ -64,6 +65,7 @@ const formatearFechaHora = (isoString?: string | null): string => {
 
 export const IncidenciasPage: React.FC = () => {
   const { empresaActiva, usuario } = useAuth()
+  const toast = useToast()
   const [tab, setTab] = useState<'incidencias' | 'recalculos'>('incidencias')
   const [incidencias, setIncidencias] = useState<Incidencia[]>([])
   const [todasIncidencias, setTodasIncidencias] = useState<Incidencia[]>([])
@@ -80,8 +82,24 @@ export const IncidenciasPage: React.FC = () => {
   const [pagIncidencias, setPagIncidencias] = useState<EstadoPagina>({ clave: '', page: 1 })
   const [pagRecalculos, setPagRecalculos] = useState<EstadoPagina>({ clave: '', page: 1 })
   const [loading, setLoading] = useState<boolean>(false)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
+  const [error, setErrorState] = useState<string | null>(null)
+  const [success, setSuccessState] = useState<string | null>(null)
+
+  const setError = useCallback(
+    (msg: string | null) => {
+      setErrorState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
+
+  const setSuccess = useCallback(
+    (msg: string | null) => {
+      setSuccessState(msg)
+      if (msg) toast.success(msg)
+    },
+    [toast]
+  )
 
   // Formulario de Recálculo Manual
   const [recalculoProducto, setRecalculoProducto] = useState<string>('')
@@ -116,7 +134,7 @@ export const IncidenciasPage: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [empresaActiva, pageIncidencias, pageRecalculos])
+  }, [empresaActiva, pageIncidencias, pageRecalculos, setError])
 
   useEffect(() => {
     diferirCarga(cargar)
@@ -136,7 +154,7 @@ export const IncidenciasPage: React.FC = () => {
     return () => {
       ignorar = true
     }
-  }, [empresaActiva])
+  }, [empresaActiva, setError])
 
   const cambiarEstado = async (id: number, nuevoEstado: 'RESUELTA' | 'DESCARTADA') => {
     setError(null)

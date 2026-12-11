@@ -1,6 +1,8 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import { ConfirmProvider } from './context/ConfirmContext';
 import { MainLayout } from './layouts/MainLayout';
 import { RutaProtegida } from './components/auth/RutaProtegida';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -69,7 +71,9 @@ const RedireccionAnterior: React.FC<{ hacia: string }> = ({ hacia }) => {
 export const App: React.FC = () => {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <ToastProvider>
+        <ConfirmProvider>
+          <BrowserRouter>
         <Routes>
           {/* Ruta de autenticación */}
           <Route path="/login" element={<LoginPage />} />
@@ -121,7 +125,9 @@ export const App: React.FC = () => {
           {/* Redirección wildcard */}
           <Route path="*" element={<Navigate to={RUTA_INICIAL} replace />} />
         </Routes>
-      </BrowserRouter>
+          </BrowserRouter>
+        </ConfirmProvider>
+      </ToastProvider>
     </AuthProvider>
   );
 };

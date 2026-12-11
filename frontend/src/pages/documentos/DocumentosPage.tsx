@@ -86,6 +86,8 @@ import { Label } from '../../components/ui/label'
 import { Modal } from '../../components/ui/modal'
 import { AlertaFormulario } from '../../components/ui/alerta-formulario'
 import { mensajesDeErrorApi } from '../../utils/errores'
+import { useToast } from '../../context/useToast'
+import { useConfirm } from '../../context/useConfirm'
 import { contraparteDocumento } from '../../utils/contraparteDocumento'
 import {
   disponibleEnUnidad, errorLineasNota, esDevolucionFisica, etiquetaLineaOrigen, lineasOrigenElegibles, type LineaOrigen,
@@ -153,6 +155,8 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
   const { empresaActiva, usuario } = useAuth()
   const esAdmin = Boolean(usuario?.es_admin_global || empresaActiva?.rol === 'ADMIN')
   const soloConsulta = useSoloConsulta()
+  const toast = useToast()
+  const confirmar = useConfirm()
   const navigate = useNavigate()
   const configVista = CONFIG_VISTAS[vista]
   const [searchParams, setSearchParams] = useSearchParams()
@@ -255,8 +259,10 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
   const firmas: Record<ModalConError, string> = { nuevo: firmaNuevo, revision: firmaRevision, anulacion: firmaAnulacion }
   const alertaDe = (modal: ModalConError) =>
     errorModal && errorModal.modal === modal && errorModal.firma === firmas[modal] ? errorModal : null
-  const mostrarErrorModal = (modal: ModalConError, titulo: string, mensajes: string[]) =>
+  const mostrarErrorModal = (modal: ModalConError, titulo: string, mensajes: string[]) => {
     setErrorModal({ modal, titulo, mensajes, firma: firmas[modal] })
+    toast.error(mensajes, { titulo })
+  }
 
   // El aviso queda arriba del cuerpo del modal: si el usuario estaba abajo (líneas), se lleva a la vista.
   useEffect(() => {
@@ -704,7 +710,9 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
     setGuardandoDoc(true)
     try {
       const nuevoDoc = await crearDocumento(payload)
-      setExitoGlobal(`Comprobante ${numeroComprobante(nuevoDoc)} registrado exitosamente.`)
+      const msgOk = `Comprobante ${numeroComprobante(nuevoDoc)} registrado exitosamente.`
+      setExitoGlobal(msgOk)
+      toast.success(msgOk)
       setModalNuevoAbierto(false)
       setFormSerie('')
       setFormNumero('')
@@ -725,7 +733,9 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
     setErrorModal(null)
     try {
       await revisarDocumento(modalRevisionDoc.id, revEstadoSeleccionado, revMotivo)
-      setExitoGlobal(`Estado de revisión actualizado a ${revEstadoSeleccionado}.`)
+      const msgRev = `Estado de revisión actualizado a ${revEstadoSeleccionado}.`
+      setExitoGlobal(msgRev)
+      toast.success(msgRev)
       setModalRevisionDoc(null)
       setRevMotivo('')
       await cargarDocumentos()
@@ -735,20 +745,24 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
   }
 
   const handleConfirmar = async (doc: Documento) => {
-    if (
-      !window.confirm(
-        `¿Confirmar el comprobante ${numeroComprobante(doc)}? Impactará stock en Kardex y no podrá volver a borrador.`
-      )
-    ) {
-      return
-    }
+    const ok = await confirmar({
+      titulo: `Confirmar comprobante ${numeroComprobante(doc)}`,
+      descripcion: 'Impactará el stock y costo promedio en Kardex y no podrá volver a borrador.',
+      textoConfirmar: 'Confirmar en Kardex',
+      variante: 'success',
+    })
+    if (!ok) return
     setErrorGlobal(null)
     try {
       await confirmarDocumento(doc.id)
-      setExitoGlobal(`Documento ${numeroComprobante(doc)} confirmado exitosamente en Kardex.`)
+      const msgOk = `Documento ${numeroComprobante(doc)} confirmado exitosamente en Kardex.`
+      setExitoGlobal(msgOk)
+      toast.success(msgOk)
       await cargarDocumentos()
     } catch (err: unknown) {
-      setErrorGlobal(mensajesDeErrorApi(err, 'No se pudo confirmar el comprobante.').join(' '))
+      const msgs = mensajesDeErrorApi(err, 'No se pudo confirmar el comprobante.')
+      setErrorGlobal(msgs.join(' '))
+      toast.error(msgs, { titulo: `No se pudo confirmar ${numeroComprobante(doc)}` })
     }
   }
 
@@ -761,7 +775,9 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
     setErrorModal(null)
     try {
       await anularDocumento(modalAnulacionDoc.id, anulacionMotivo.trim())
-      setExitoGlobal(mensajeAnulado(numeroComprobante(modalAnulacionDoc), filtroEstado === 'ANULADO' || (!filtroEstado && mostrarAnulados)))
+      const msgAnul = mensajeAnulado(numeroComprobante(modalAnulacionDoc), filtroEstado === 'ANULADO' || (!filtroEstado && mostrarAnulados))
+      setExitoGlobal(msgAnul)
+      toast.success(msgAnul)
       setModalAnulacionDoc(null)
       setAnulacionMotivo('')
       await cargarDocumentos()

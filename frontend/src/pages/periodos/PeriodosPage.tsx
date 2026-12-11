@@ -16,6 +16,9 @@ import {
   LockKeyhole,
 } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
+import { useToast } from '../../context/useToast'
+import { useConfirm } from '../../context/useConfirm'
+import { mensajesDeErrorApi } from '../../utils/errores'
 import {
   obtenerPeriodos,
   crearPeriodo,
@@ -50,11 +53,29 @@ const rangoDelMes = (year: number, month: number) => {
 export const PeriodosPage: React.FC = () => {
   const { empresaActiva, usuario } = useAuth()
   const esAdmin = Boolean(usuario?.es_admin_global || empresaActiva?.rol === 'ADMIN')
+  const toast = useToast()
+  const confirmar = useConfirm()
 
   const [periodos, setPeriodos] = useState<Periodo[]>([]);
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [successMsg, setSuccessMsg] = useState<string | null>(null)
+  const [error, setErrorState] = useState<string | null>(null)
+  const [successMsg, setSuccessMsgState] = useState<string | null>(null)
+
+  const setError = useCallback(
+    (msg: string | null) => {
+      setErrorState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
+
+  const setSuccessMsg = useCallback(
+    (msg: string | null) => {
+      setSuccessMsgState(msg)
+      if (msg) toast.success(msg)
+    },
+    [toast]
+  )
 
   // Modal: Crear Período
   const [modalCrearOpen, setModalCrearOpen] = useState(false)
@@ -106,7 +127,7 @@ export const PeriodosPage: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [empresaId])
+  }, [empresaId, setError])
 
   useEffect(() => {
     diferirCarga(cargarPeriodos)
@@ -116,7 +137,7 @@ export const PeriodosPage: React.FC = () => {
   const handleCrearPeriodo = async (e: React.FormEvent) => {
     e.preventDefault()
     if (fechaFin < fechaInicio) {
-      alert('La fecha de fin debe ser posterior o igual a la fecha de inicio.')
+      toast.error('La fecha de fin debe ser posterior o igual a la fecha de inicio.')
       return
     }
     setGuardandoPeriodo(true)
@@ -133,14 +154,7 @@ export const PeriodosPage: React.FC = () => {
       setSuccessMsg(`Período ${nuevo.anio}-${String(nuevo.mes).padStart(2, '0')} aperturado exitosamente.`)
       setTimeout(() => setSuccessMsg(null), 4000)
     } catch (err: unknown) {
-      const respData = (err as { response?: { data?: Record<string, string[] | string> } })?.response?.data
-      let msg = 'Error al crear el período contable.'
-      if (respData) {
-        msg = Object.entries(respData)
-          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(' ') : v}`)
-          .join(' | ')
-      }
-      alert(msg)
+      toast.apiError(err, 'Error al crear el período contable.', 'No se pudo aperturar el período')
     } finally {
       setGuardandoPeriodo(false)
     }
@@ -181,8 +195,7 @@ export const PeriodosPage: React.FC = () => {
       setSuccessMsg(`Criterio de IGV configurado en ${res.metodo} (${res.porcentaje_recuperable}%).`)
       setTimeout(() => setSuccessMsg(null), 4000)
     } catch (err: unknown) {
-      const respData = (err as { response?: { data?: Record<string, string[] | string> } })?.response?.data
-      alert(respData?.detail || 'Error al guardar la configuración de IGV.')
+      toast.apiError(err, 'Error al guardar la configuración de IGV.', 'Error en configuración IGV')
     } finally {
       setGuardandoIgv(false)
     }
@@ -198,7 +211,7 @@ export const PeriodosPage: React.FC = () => {
     e.preventDefault()
     if (!periodoReabrir) return
     if (motivoReapertura.trim().length < 5) {
-      alert('Debe ingresar un motivo detallado de reapertura (mínimo 5 caracteres).')
+      toast.error('Debe ingresar un motivo detallado de reapertura (mínimo 5 caracteres).')
       return
     }
     setReabriendo(true)
@@ -213,8 +226,7 @@ export const PeriodosPage: React.FC = () => {
       )
       setTimeout(() => setSuccessMsg(null), 6000)
     } catch (err: unknown) {
-      const respData = (err as { response?: { data?: Record<string, string[] | string> } })?.response?.data
-      alert(respData?.detail || 'Error al reabrir el período.')
+      toast.apiError(err, 'Error al reabrir el período.', 'No se pudo reabrir el período')
     } finally {
       setReabriendo(false)
     }
@@ -223,9 +235,13 @@ export const PeriodosPage: React.FC = () => {
   const [cerrandoId, setCerrandoId] = useState<number | null>(null)
 
   const handleCerrarPeriodo = async (p: Periodo) => {
-    if (!window.confirm(`¿Confirma el cierre del período fiscal ${p.anio}-${String(p.mes).padStart(2, '0')}?`)) {
-      return
-    }
+    const ok = await confirmar({
+      titulo: `Cerrar período fiscal ${p.anio}-${String(p.mes).padStart(2, '0')}`,
+      descripcion: 'Al cerrar el período no se podrán registrar ni modificar movimientos en esas fechas.',
+      textoConfirmar: 'Cerrar período',
+      variante: 'danger',
+    })
+    if (!ok) return
     setCerrandoId(p.id)
     try {
       await cerrarPeriodo(p.id)
@@ -233,8 +249,9 @@ export const PeriodosPage: React.FC = () => {
       setSuccessMsg(`Período ${p.anio}-${String(p.mes).padStart(2, '0')} cerrado exitosamente.`)
       setTimeout(() => setSuccessMsg(null), 4000)
     } catch (err: unknown) {
-      const respData = (err as { response?: { data?: Record<string, string[] | string> } })?.response?.data
-      alert(respData?.detail || 'Error al cerrar el período.')
+      toast.error(mensajesDeErrorApi(err, 'Error al cerrar el período.'), {
+        titulo: 'No se pudo cerrar el período',
+      })
     } finally {
       setCerrandoId(null)
     }
@@ -244,7 +261,13 @@ export const PeriodosPage: React.FC = () => {
 
   const handleCerrarHasta = async (p: Periodo) => {
     const pendientes = pendientesHasta(periodos, p)
-    if (!window.confirm(textoConfirmacion(pendientes))) return
+    const okConfirm = await confirmar({
+      titulo: `Cerrar períodos hasta ${p.anio}-${String(p.mes).padStart(2, '0')}`,
+      descripcion: textoConfirmacion(pendientes),
+      textoConfirmar: 'Cerrar períodos',
+      variante: 'danger',
+    })
+    if (!okConfirm) return
     setCerrandoHastaId(p.id)
     setError(null)
     setSuccessMsg(null)

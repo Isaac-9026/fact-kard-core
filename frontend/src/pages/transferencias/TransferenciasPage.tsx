@@ -31,6 +31,8 @@ import { Select } from '../../components/ui/select'
 import { Label } from '../../components/ui/label'
 import { diferirCarga } from '../../utils/efectos'
 import { useSoloConsulta } from '../../hooks/useSoloConsulta'
+import { useToast } from '../../context/useToast'
+import { useConfirm } from '../../context/useConfirm'
 
 interface LineaTransferencia {
   producto: string
@@ -54,6 +56,8 @@ const errorApi = (error: unknown): string => {
 export const TransferenciasPage: React.FC = () => {
   const { empresaActiva } = useAuth()
   const soloConsulta = useSoloConsulta()
+  const toast = useToast()
+  const pedirConfirmacion = useConfirm()
   const [transferencias, setTransferencias] = useState<Transferencia[]>([])
   const [almacenes, setAlmacenes] = useState<Almacen[]>([])
   const [productos, setProductos] = useState<Producto[]>([])
@@ -65,8 +69,24 @@ export const TransferenciasPage: React.FC = () => {
   })
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
+  const [error, setErrorState] = useState<string | null>(null)
+  const [success, setSuccessState] = useState<string | null>(null)
+
+  const setError = useCallback(
+    (msg: string | null) => {
+      setErrorState(msg)
+      if (msg) toast.error(msg)
+    },
+    [toast]
+  )
+
+  const setSuccess = useCallback(
+    (msg: string | null) => {
+      setSuccessState(msg)
+      if (msg) toast.success(msg)
+    },
+    [toast]
+  )
 
   const cargar = useCallback(async () => {
     if (!empresaActiva) return
@@ -85,7 +105,7 @@ export const TransferenciasPage: React.FC = () => {
     } finally {
       setLoading(false)
     }
-  }, [empresaActiva])
+  }, [empresaActiva, setError])
 
   useEffect(() => {
     diferirCarga(cargar)
@@ -148,13 +168,13 @@ export const TransferenciasPage: React.FC = () => {
   }
 
   const confirmar = async (transferencia: Transferencia) => {
-    if (
-      !window.confirm(
-        `¿Confirmar el traslado #${transferencia.id}? Se generará la salida en ${transferencia.almacen_origen_nombre} y la entrada en ${transferencia.almacen_destino_nombre} sin alterar el CPP global.`
-      )
-    ) {
-      return
-    }
+    const ok = await pedirConfirmacion({
+      titulo: `Confirmar traslado #${transferencia.id}`,
+      descripcion: `Se generará la salida en ${transferencia.almacen_origen_nombre} y la entrada en ${transferencia.almacen_destino_nombre} sin alterar el CPP global.`,
+      textoConfirmar: 'Confirmar traslado',
+      variante: 'success',
+    })
+    if (!ok) return
     setSaving(true)
     setError(null)
     setSuccess(null)
