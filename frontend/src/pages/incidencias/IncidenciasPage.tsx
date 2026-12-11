@@ -83,7 +83,6 @@ export const IncidenciasPage: React.FC = () => {
   const [pagRecalculos, setPagRecalculos] = useState<EstadoPagina>({ clave: '', page: 1 })
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setErrorState] = useState<string | null>(null)
-  const [success, setSuccessState] = useState<string | null>(null)
 
   const setError = useCallback(
     (msg: string | null) => {
@@ -95,7 +94,6 @@ export const IncidenciasPage: React.FC = () => {
 
   const setSuccess = useCallback(
     (msg: string | null) => {
-      setSuccessState(msg)
       if (msg) toast.success(msg)
     },
     [toast]
@@ -240,7 +238,7 @@ export const IncidenciasPage: React.FC = () => {
         }.`}
         icon={<AlertTriangle className="h-5 w-5" />}
         badge={
-          <Badge variant="info">Control de Calidad • Fase 7</Badge>
+          <Badge variant="info">Control de Calidad</Badge>
         }
         actions={
           <Button variant="outline" size="sm" onClick={() => void cargar()} isLoading={loading}>
@@ -256,16 +254,6 @@ export const IncidenciasPage: React.FC = () => {
         >
           <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
           <span className="font-medium leading-relaxed">{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-700 animate-in fade-in"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-          <span className="font-medium leading-relaxed">{success}</span>
         </div>
       )}
 

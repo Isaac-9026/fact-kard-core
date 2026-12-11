@@ -72,6 +72,8 @@ import { Select } from '../../components/ui/select'
 import { Label } from '../../components/ui/label'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs'
 import { Modal } from '../../components/ui/modal'
+import { TableSkeleton } from '../../components/ui/skeleton'
+import { EmptyState } from '../../components/ui/empty-state'
 import { diferirCarga } from '../../utils/efectos'
 
 export type TabMaestros = 'productos' | 'terceros' | 'almacenes'
@@ -164,7 +166,6 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
   const toast = useToast()
   const [saving, setSaving] = useState(false)
   const [error, setErrorState] = useState('')
-  const [success, setSuccessState] = useState('')
 
   const setError = useCallback(
     (msg: string) => {
@@ -176,7 +177,6 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
 
   const setSuccess = useCallback(
     (msg: string) => {
-      setSuccessState(msg)
       if (msg) toast.success(msg)
     },
     [toast]
@@ -662,16 +662,6 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
         </div>
       )}
 
-      {success && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-700 animate-in fade-in"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-          <span className="font-medium leading-relaxed">{success}</span>
-        </div>
-      )}
-
       {/* Tabs */}
       <Tabs
         value={tab}
@@ -697,12 +687,35 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
         <TabsContent value="productos" className="space-y-6">
           <Card>
             <CardContent className="p-0">
-              {loading ? (
-                <div className="flex items-center justify-center p-12 text-slate-400 text-xs">
-                  Cargando catálogo de productos…
+              {loading && productos.length === 0 ? (
+                <div className="p-3">
+                  <TableSkeleton rows={6} columns={5} numericColumns={[0]} />
                 </div>
+              ) : productos.length === 0 ? (
+                <EmptyState
+                  icon={<Package className="h-5 w-5" />}
+                  title="Sin productos en el catálogo"
+                  description="Registra tus productos con su código interno, tipo de existencia SUNAT y unidad base o importa una plantilla Excel."
+                  action={
+                    esAdmin
+                      ? {
+                          label: 'Nuevo Producto',
+                          onClick: abrirNuevo,
+                          icon: <Plus className="h-3.5 w-3.5 mr-1.5" />,
+                        }
+                      : undefined
+                  }
+                  secondaryAction={
+                    esAdmin
+                      ? {
+                          label: 'Importar Excel',
+                          onClick: () => setImportarModalOpen(true),
+                        }
+                      : undefined
+                  }
+                />
               ) : (
-                <Table>
+                <Table sticky containerClassName="border-0 shadow-none rounded-none">
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-32">Cód. Interno</TableHead>
@@ -973,7 +986,39 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
 
           <Card>
             <CardContent className="p-0">
-              <Table>
+              {loading && terceros.length === 0 ? (
+                <div className="p-3">
+                  <TableSkeleton rows={6} columns={5} numericColumns={[0]} />
+                </div>
+              ) : terceros.length === 0 ? (
+                <EmptyState
+                  icon={<Users className="h-5 w-5" />}
+                  title="No hay terceros registrados"
+                  description={
+                    search
+                      ? 'Ningún cliente o proveedor coincide con la búsqueda actual.'
+                      : 'Agrega clientes o proveedores manualmente o impórtalos al procesar comprobantes XML/PDF.'
+                  }
+                  action={
+                    search
+                      ? {
+                          label: 'Limpiar búsqueda',
+                          onClick: () => {
+                            setSearchDraft('')
+                            setSearch('')
+                          },
+                        }
+                      : esAdmin
+                      ? {
+                          label: 'Nuevo Tercero',
+                          onClick: abrirNuevo,
+                          icon: <Plus className="h-3.5 w-3.5 mr-1.5" />,
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+              <Table sticky containerClassName="border-0 shadow-none rounded-none">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-40">Documento Identidad</TableHead>
@@ -1039,6 +1084,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
                   ))}
                 </TableBody>
               </Table>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -1047,7 +1093,27 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
         <TabsContent value="almacenes" className="space-y-4">
           <Card>
             <CardContent className="p-0">
-              <Table>
+              {loading && almacenes.length === 0 ? (
+                <div className="p-3">
+                  <TableSkeleton rows={4} columns={4} numericColumns={[0]} />
+                </div>
+              ) : almacenes.length === 0 ? (
+                <EmptyState
+                  icon={<Warehouse className="h-5 w-5" />}
+                  title="No hay almacenes físicos registrados"
+                  description="Crea al menos un almacén asociado a un establecimiento SUNAT para controlar el stock y los movimientos de inventario."
+                  action={
+                    esAdmin
+                      ? {
+                          label: 'Nuevo Almacén',
+                          onClick: abrirNuevo,
+                          icon: <Plus className="h-3.5 w-3.5 mr-1.5" />,
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+              <Table sticky containerClassName="border-0 shadow-none rounded-none">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-32">Cód. Almacén</TableHead>
@@ -1090,6 +1156,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
                   ))}
                 </TableBody>
               </Table>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -1100,6 +1167,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
         <Modal
           isOpen={productoFormVisible}
           onClose={cerrarProductoForm}
+          closeOnBackdrop={false}
           title={productoEditando ? 'Editar Producto' : 'Nuevo Producto en Catálogo'}
           description={
             productoEditando
@@ -1234,6 +1302,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
         <Modal
           isOpen={terceroFormVisible}
           onClose={cerrarTerceroForm}
+          closeOnBackdrop={false}
           title={terceroEditando ? 'Editar Tercero Comercial' : 'Nuevo Tercero Comercial'}
           description="Cliente, proveedor o relación combinada."
           icon={<Users className="h-5 w-5" />}
@@ -1375,6 +1444,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
         <Modal
           isOpen={almacenFormVisible}
           onClose={cerrarAlmacenForm}
+          closeOnBackdrop={false}
           title={almacenEditando ? 'Editar Almacén' : 'Nuevo Almacén Físico'}
           description="Vinculado obligatoriamente a un establecimiento SUNAT de la empresa."
           icon={<Warehouse className="h-5 w-5" />}
@@ -1453,6 +1523,7 @@ export const MaestrosInventarioPage = ({ vista }: MaestrosInventarioPageProps = 
         <Modal
           isOpen={importarModalOpen}
           onClose={cerrarModalImportar}
+          closeOnBackdrop={false}
           title="Importación Masiva de Productos (SUNAT .xlsx)"
           description="Carga y valida masivamente existencias usando la plantilla oficial con diagnóstico previo fila por fila."
           icon={<FileSpreadsheet className="h-5 w-5 text-indigo-600" />}

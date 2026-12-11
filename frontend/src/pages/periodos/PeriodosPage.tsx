@@ -8,7 +8,6 @@ import {
   Unlock,
   Percent,
   AlertOctagon,
-  CheckCircle2,
   AlertCircle,
   Calendar,
   Layers,
@@ -16,6 +15,7 @@ import {
   LockKeyhole,
 } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
+import { useSoloConsulta } from '../../hooks/useSoloConsulta'
 import { useToast } from '../../context/useToast'
 import { useConfirm } from '../../context/useConfirm'
 import { mensajesDeErrorApi } from '../../utils/errores'
@@ -38,6 +38,8 @@ import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
 import { Label } from '../../components/ui/label'
 import { Modal } from '../../components/ui/modal'
+import { TableSkeleton } from '../../components/ui/skeleton'
+import { EmptyState } from '../../components/ui/empty-state'
 import { AbrirAnioModal } from './AbrirAnioModal'
 import { textoResultado } from '../../utils/abrirAnio'
 import { mostrarCerrarHasta, pendientesHasta, textoConfirmacion, textoResultadoCierre } from '../../utils/cerrarHasta'
@@ -52,6 +54,7 @@ const rangoDelMes = (year: number, month: number) => {
 
 export const PeriodosPage: React.FC = () => {
   const { empresaActiva, usuario } = useAuth()
+  const soloConsulta = useSoloConsulta()
   const esAdmin = Boolean(usuario?.es_admin_global || empresaActiva?.rol === 'ADMIN')
   const toast = useToast()
   const confirmar = useConfirm()
@@ -59,7 +62,6 @@ export const PeriodosPage: React.FC = () => {
   const [periodos, setPeriodos] = useState<Periodo[]>([]);
   const [loading, setLoading] = useState(false)
   const [error, setErrorState] = useState<string | null>(null)
-  const [successMsg, setSuccessMsgState] = useState<string | null>(null)
 
   const setError = useCallback(
     (msg: string | null) => {
@@ -71,7 +73,6 @@ export const PeriodosPage: React.FC = () => {
 
   const setSuccessMsg = useCallback(
     (msg: string | null) => {
-      setSuccessMsgState(msg)
       if (msg) toast.success(msg)
     },
     [toast]
@@ -360,20 +361,44 @@ export const PeriodosPage: React.FC = () => {
         </div>
       )}
 
-      {successMsg && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs text-emerald-700 animate-in fade-in"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-          <span className="font-medium leading-relaxed">{successMsg}</span>
-        </div>
-      )}
-
       {/* Tabla de Períodos */}
       <Card>
         <CardContent className="p-0">
-          <Table>
+          {loading && periodos.length === 0 ? (
+            <div className="p-3">
+              <TableSkeleton rows={5} columns={6} />
+            </div>
+          ) : periodos.length === 0 ? (
+            <EmptyState
+              icon={<CalendarRange className="h-5 w-5" />}
+              title="No hay períodos contables aperturados"
+              description="Apertura un año completo o crea un período mensual para empezar a registrar comprobantes e inventario."
+              action={
+                !soloConsulta && esAdmin
+                  ? {
+                      label: 'Abrir año',
+                      onClick: () => setModalAnioOpen(true),
+                      icon: <CalendarPlus className="h-3.5 w-3.5 mr-1.5" />,
+                    }
+                  : !soloConsulta
+                  ? {
+                      label: 'Nuevo Período',
+                      onClick: () => setModalCrearOpen(true),
+                      icon: <Plus className="h-3.5 w-3.5 mr-1.5" />,
+                    }
+                  : undefined
+              }
+              secondaryAction={
+                !soloConsulta && esAdmin
+                  ? {
+                      label: 'Nuevo Período',
+                      onClick: () => setModalCrearOpen(true),
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+          <Table sticky containerClassName="border-0 shadow-none rounded-none">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-32">Período Fiscal</TableHead>
@@ -385,14 +410,7 @@ export const PeriodosPage: React.FC = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {periodos.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-slate-400">
-                    No hay períodos contables aperturados para esta empresa.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                periodos.map((p) => {
+              {periodos.map((p) => {
                   const estadoBadge =
                     p.estado === 'ABIERTO' ? (
                       <Badge variant="success" dot>
@@ -503,10 +521,10 @@ export const PeriodosPage: React.FC = () => {
                       </TableCell>
                     </TableRow>
                   )
-                })
-              )}
+              })}
             </TableBody>
           </Table>
+          )}
         </CardContent>
       </Card>
 
@@ -527,6 +545,7 @@ export const PeriodosPage: React.FC = () => {
         <Modal
           isOpen={modalCrearOpen}
           onClose={() => setModalCrearOpen(false)}
+          closeOnBackdrop={false}
           title="Aperturar Nuevo Período Contable"
           description="Habilita el ingreso de comprobantes y movimientos para el mes indicado."
           icon={<CalendarRange className="h-5 w-5" />}
@@ -601,6 +620,7 @@ export const PeriodosPage: React.FC = () => {
         <Modal
           isOpen={modalIgvOpen}
           onClose={() => setModalIgvOpen(false)}
+          closeOnBackdrop={false}
           title={`Criterio de Crédito Fiscal IGV — ${periodoIgv.anio}-${String(periodoIgv.mes).padStart(2, '0')}`}
           description="Define la proporción de IGV que será deducible en compras o costo directo de adquisición."
           icon={<Percent className="h-5 w-5" />}
@@ -652,6 +672,7 @@ export const PeriodosPage: React.FC = () => {
         <Modal
           isOpen={modalReabrirOpen}
           onClose={() => setModalReabrirOpen(false)}
+          closeOnBackdrop={false}
           title={`Reapertura de Período — ${periodoReabrir.anio}-${String(periodoReabrir.mes).padStart(2, '0')}`}
           description="Operación sensible reservada para rol Administrador con bitácora de auditoría."
           icon={<Unlock className="h-5 w-5 text-amber-600" />}

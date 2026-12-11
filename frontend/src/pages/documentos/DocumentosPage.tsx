@@ -72,6 +72,8 @@ import { PageHeader } from '../../components/ui/page-header'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent } from '../../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../../components/ui/table'
+import { TableSkeleton } from '../../components/ui/skeleton'
+import { EmptyState } from '../../components/ui/empty-state'
 import { Badge } from '../../components/ui/badge'
 import { cantidadBase, importeLinea, totalesDocumento } from '../../utils/documentoCalculo'
 import { esMayorQueCero, formatearDecimal } from '../../utils/decimal'
@@ -1060,10 +1062,34 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
             {cargando && <span className="text-xs text-slate-400">Actualizando datos...</span>}
           </div>
 
-          <Table>
+          {cargando && documentos.length === 0 ? (
+            <div className="p-3">
+              <TableSkeleton rows={6} columns={8} numericColumns={[5, 6, 7]} />
+            </div>
+          ) : documentos.length === 0 ? (
+            <EmptyState
+              icon={<FileSpreadsheet className="h-5 w-5" />}
+              title={`Sin ${vista === 'NOTAS' ? 'notas' : 'comprobantes'} para mostrar`}
+              description="No hay registros que coincidan con los filtros actuales o aún no se han ingresado comprobantes en esta empresa."
+              action={
+                !soloConsulta
+                  ? {
+                      label: vista === 'NOTAS' ? 'Registrar nota' : 'Registrar comprobante',
+                      onClick: abrirNuevo,
+                      icon: <Plus className="h-3.5 w-3.5 mr-1.5" />,
+                    }
+                  : undefined
+              }
+              secondaryAction={{
+                label: 'Importar XML / PDF',
+                onClick: () => navigate('/captura-homologacion'),
+              }}
+            />
+          ) : (
+          <Table sticky containerClassName="border-0 shadow-none rounded-none">
             <TableHeader>
               <TableRow>
-                                <TableHead className="w-18 whitespace-nowrap text-center">Clase</TableHead>
+                <TableHead className="w-18 whitespace-nowrap text-center">Clase</TableHead>
                 <TableHead className="w-36 whitespace-nowrap">Comprobante</TableHead>
                 <TableHead className="w-26 whitespace-nowrap text-center">Emisión</TableHead>
                 <TableHead className="min-w-[160px] max-w-[240px] xl:max-w-[320px]">Proveedor / Cliente</TableHead>
@@ -1077,14 +1103,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
               </TableRow>
             </TableHeader>
             <TableBody>
-              {documentos.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={11} className="text-center py-10 text-slate-400 text-xs">
-                    No se encontraron comprobantes registrados para los filtros seleccionados.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                documentos.map((doc) => {
+              {documentos.map((doc) => {
                   const esCompra = doc.clase === 'COMPRA'
                   const revVariant =
                     doc.estado_revision === 'REVISADO'
@@ -1130,7 +1149,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                           <span className="font-semibold text-slate-900 text-sm truncate max-w-[160px] sm:max-w-[220px] xl:max-w-[300px]">
                             {contraparteDocumento(doc).nombre}
                           </span>
-                          <span className="font-mono text-xs text-slate-500" data-testid="contraparte-documento">
+                          <span className="font-mono tabular-nums text-xs text-slate-500" data-testid="contraparte-documento">
                             {contraparteDocumento(doc).etiquetaDocumento}: {contraparteDocumento(doc).documento}
                           </span>
                         </div>
@@ -1246,10 +1265,10 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                       </TableCell>
                     </TableRow>
                   )
-                })
-              )}
+              })}
             </TableBody>
           </Table>
+          )}
           {totalDocumentos > 0 && (
             <Paginacion
               page={page}
@@ -1269,6 +1288,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
         <Modal
           isOpen={modalNuevoAbierto}
           onClose={() => setModalNuevoAbierto(false)}
+          closeOnBackdrop={false}
           maxWidth="7xl"
           className="max-w-[96vw] 2xl:max-w-[1720px] max-h-[94vh] w-full"
           icon={<Receipt className="h-5 w-5" />}
@@ -1874,6 +1894,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
         <Modal
           isOpen={Boolean(modalRevisionDoc)}
           onClose={() => setModalRevisionDoc(null)}
+          closeOnBackdrop={false}
           title={`Mesa de Revisión: ${numeroComprobante(modalRevisionDoc)}`}
           description="Dictamen formal previo a la confirmación de inventario en Kardex."
           icon={<CheckCheck className="h-5 w-5 text-indigo-600" />}

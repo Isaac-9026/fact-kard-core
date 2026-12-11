@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Warehouse,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
 import { useToast } from '../../context/useToast';
+import { useSoloConsulta } from '../../hooks/useSoloConsulta';
 import { obtenerSaldosActuales } from '../../api/kardex';
 import { getAlmacenes, getProductos, type Almacen } from '../../api/inventario';
 import { construirFilasStock, type FilaStock } from '../../utils/stockActual';
@@ -25,6 +27,8 @@ import { Card, CardHeader, CardContent } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 import { Input } from '../../components/ui/input';
 import { Select } from '../../components/ui/select';
+import { TableSkeleton } from '../../components/ui/skeleton';
+import { EmptyState } from '../../components/ui/empty-state';
 import { formatearDecimal, sumar } from '../../utils/decimal';
 
 // Redondeo decimal ROUND_HALF_UP (sin pasar por float)
@@ -38,6 +42,8 @@ const formatMoney = (n: number) => formatearDecimal(n);
  */
 export const StockActualPage: React.FC = () => {
   const { empresaActiva } = useAuth();
+  const navigate = useNavigate();
+  const soloConsulta = useSoloConsulta();
   const [filas, setFilas] = useState<FilaStock[]>([]);
   const [almacenes, setAlmacenes] = useState<Almacen[]>([]);
   const [almacenId, setAlmacenId] = useState('');
@@ -266,10 +272,46 @@ export const StockActualPage: React.FC = () => {
           )}
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          {cargando && visibles.length === 0 ? (
+            <div className="p-3">
+              <TableSkeleton rows={6} columns={7} numericColumns={[4, 5, 6]} />
+            </div>
+          ) : visibles.length === 0 ? (
+            <EmptyState
+              icon={<Inbox className="h-5 w-5" />}
+              title="No hay productos con stock para los filtros seleccionados"
+              description={
+                busqueda.trim() || almacenId || !mostrarSinStock
+                  ? 'Ajuste el término de búsqueda, cambie el almacén o active la opción de mostrar productos sin stock.'
+                  : 'Registre un saldo inicial o confirme un comprobante de compra para ver existencias valorizadas.'
+              }
+              action={
+                busqueda.trim() || almacenId || !mostrarSinStock
+                  ? {
+                      label: 'Limpiar filtros y ver todo',
+                      onClick: () => {
+                        setBusqueda('');
+                        setAlmacenId('');
+                        setMostrarSinStock(true);
+                      },
+                    }
+                  : !soloConsulta
+                  ? {
+                      label: 'Registrar Saldo Inicial',
+                      onClick: () => navigate('/saldo-inicial'),
+                    }
+                  : undefined
+              }
+              secondaryAction={{
+                label: 'Ir a Comprobantes',
+                onClick: () => navigate('/comprobantes'),
+              }}
+            />
+          ) : (
+          <div className="overflow-auto max-h-[70vh] overscroll-contain">
             <table className="w-full text-sm text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-100 text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
+              <thead className="sticky top-0 z-10 select-none">
+                <tr className="bg-slate-100/95 backdrop-blur-xs text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
                   <th className="py-2.5 px-3 w-32">Código</th>
                   <th className="py-2.5 px-3">Descripción</th>
                   <th className="py-2.5 px-3 w-20 text-center">Unidad</th>
@@ -281,27 +323,7 @@ export const StockActualPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums text-sm">
-                {visibles.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="text-center py-12 text-slate-600 text-sm font-sans">
-                      {cargando ? (
-                        <div className="flex items-center justify-center gap-2">
-                          <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
-                          <span>Cargando stock...</span>
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          <Inbox className="h-6 w-6 text-slate-300 mx-auto mb-1" />
-                          <p className="font-semibold text-slate-700">No hay productos con stock para los filtros seleccionados.</p>
-                          <p className="text-xs text-slate-600 font-medium">
-                            Ajuste el término de búsqueda o active la opción de mostrar productos sin stock.
-                          </p>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ) : (
-                  visibles.map((f) => {
+                {visibles.map((f) => {
                     const tieneStock = f.cantidad > 0;
                     return (
                       <tr key={f.productoId} className="hover:bg-slate-50 transition-colors">
@@ -356,11 +378,11 @@ export const StockActualPage: React.FC = () => {
                         </td>
                       </tr>
                     );
-                  })
-                )}
+                  })}
               </tbody>
             </table>
           </div>
+          )}
         </CardContent>
       </Card>
     </div>

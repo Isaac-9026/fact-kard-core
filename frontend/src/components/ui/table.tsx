@@ -3,13 +3,16 @@ import { cn } from '../../lib/utils'
 
 export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
   containerClassName?: string
+  /** Limita la altura del contenedor para mantener fijo el encabezado (`TableHeader`) durante el scroll. */
+  sticky?: boolean
 }
 
 export const Table = React.forwardRef<HTMLTableElement, TableProps>(
-  ({ className, containerClassName, ...props }, ref) => (
+  ({ className, containerClassName, sticky = false, ...props }, ref) => (
     <div
       className={cn(
         'relative w-full overflow-auto rounded-lg border border-slate-200/90 bg-white shadow-2xs overscroll-contain',
+        sticky && 'max-h-[70vh]',
         containerClassName
       )}
     >
