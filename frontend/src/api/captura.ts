@@ -355,7 +355,7 @@ export const subirLoteXmlCaptura = async (archivos: File[]): Promise<ResumenLote
 export interface ItemResultadoLoteMixto {
   nombre_archivo: string;
   tipo: 'XML' | 'PDF' | 'IMAGEN' | 'ESCANER' | null;
-  estado: 'NUEVO' | 'DUPLICADO_REUTILIZADO' | 'ERROR';
+  estado: 'NUEVO' | 'DUPLICADO_REUTILIZADO' | 'ERROR' | 'CANCELADO';
   captura_id: number | null;
   serie_numero: string | null;
   pendientes_homologacion: number | null;
@@ -368,6 +368,8 @@ export interface ResumenLoteMixto {
   nuevos: number;
   duplicados: number;
   errores: number;
+  omitidos?: number;
+  cancelado?: boolean;
   ultima_captura_id: number | null;
   resultados: ItemResultadoLoteMixto[];
 }
@@ -386,8 +388,9 @@ export interface TrabajoCapturaLote {
   id: number;
   trabajo_id: number;
   tipo: 'CAPTURA_LOTE';
-  estado: 'EN_COLA' | 'PROCESANDO' | 'COMPLETADO' | 'ERROR';
+  estado: 'EN_COLA' | 'PROCESANDO' | 'COMPLETADO' | 'ERROR' | 'CANCELADO';
   archivos: string[];
+  cancelacion_solicitada?: boolean;
   resumen: ResumenLoteMixto | Record<string, never>;
   error_detalle: string;
   progreso: ProgresoTrabajoCaptura | null;
@@ -426,7 +429,8 @@ export interface RespuestaAprobarConfirmar {
  */
 export const subirLoteCapturas = async (
   archivos: File[],
-  asincrono = false
+  asincrono = false,
+  signal?: AbortSignal
 ): Promise<RespuestaSubirLoteMixto> => {
   const formData = new FormData();
   archivos.forEach((f) => formData.append('archivos', f));
@@ -435,6 +439,7 @@ export const subirLoteCapturas = async (
   }
   const response = await apiClient.post<RespuestaSubirLoteMixto>('/documentos/capturas/subir-lote/', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    signal,
   });
   if (response.data.modo === 'ASINCRONO') {
     notificarCambioTrabajos();
@@ -451,6 +456,36 @@ export const listarTrabajosCaptura = async (estado?: string): Promise<TrabajoCap
 
 export const obtenerTrabajoCaptura = async (id: number): Promise<TrabajoCapturaLote> => {
   const response = await apiClient.get<TrabajoCapturaLote>(`/documentos/capturas/trabajos/${id}/`);
+  return response.data;
+};
+
+export const cancelarTrabajoCaptura = async (id: number): Promise<TrabajoCapturaLote> => {
+  const response = await apiClient.post<TrabajoCapturaLote>(`/documentos/capturas/trabajos/${id}/cancelar/`);
+  notificarCambioTrabajos();
+  return response.data;
+};
+
+export interface ItemResultadoDescartarLote {
+  captura_id: number;
+  estado: 'ELIMINADO' | 'OMITIDO' | 'ERROR';
+  detalle: string;
+}
+
+export interface RespuestaDescartarLote {
+  total_solicitados: number;
+  eliminados: number;
+  omitidos: number;
+  errores: number;
+  resultados: ItemResultadoDescartarLote[];
+}
+
+/**
+ * Descarta en lote capturas pendientes o ligadas a un comprobante en estado BORRADOR.
+ */
+export const descartarLoteCapturas = async (capturaIds: number[]): Promise<RespuestaDescartarLote> => {
+  const response = await apiClient.post<RespuestaDescartarLote>('/documentos/capturas/descartar-lote/', {
+    captura_ids: capturaIds,
+  });
   return response.data;
 };
 

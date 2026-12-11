@@ -13,6 +13,7 @@ test('esTrabajoActivo y rutaDestinoTrabajo mapean estados y destinos correctamen
   assert.equal(esTrabajoActivo('PROCESANDO'), true);
   assert.equal(esTrabajoActivo('COMPLETADO'), false);
   assert.equal(esTrabajoActivo('ERROR'), false);
+  assert.equal(esTrabajoActivo('CANCELADO'), false);
 
   assert.equal(rutaDestinoTrabajo('CAPTURA_LOTE'), '/captura-homologacion');
   assert.equal(rutaDestinoTrabajo('CONFIRMAR'), '/comprobantes/importar');
@@ -46,15 +47,16 @@ test('etiquetaResumenTrabajos formatea cola, progreso individual y múltiples tr
 });
 
 test('detectarTrabajosFinalizados detecta únicamente los que pasaron de activos a terminados', () => {
-  const previos = new Set([10, 11]);
+  const previos = new Set([10, 11, 13]);
   const actuales: ResumenTrabajoGlobal[] = [
     { id: 10, tipo: 'CAPTURA_LOTE', estado: 'COMPLETADO' },
     { id: 11, tipo: 'CONFIRMAR', estado: 'PROCESANDO' },
     { id: 12, tipo: 'ANULAR', estado: 'ERROR' },
+    { id: 13, tipo: 'CAPTURA_LOTE', estado: 'CANCELADO' },
   ];
   const fin = detectarTrabajosFinalizados(previos, actuales);
   assert.deepEqual(
     fin.map((t) => t.id),
-    [10]
+    [10, 13]
   );
 });

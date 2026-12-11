@@ -43,6 +43,39 @@ def clave_progreso(trabajo_id: int) -> str:
     return f'importacion:progreso:{int(trabajo_id)}'
 
 
+def clave_cancelacion(trabajo_id: int) -> str:
+    return f'importacion:cancelar:{int(trabajo_id)}'
+
+
+def marcar_cancelacion_cache(trabajo_id: int) -> None:
+    """Registra la señal de cancelación en Redis/caché sin fallar si el backend de caché no responde."""
+    try:
+        caches['default'].set(clave_cancelacion(trabajo_id), True, timeout=PROGRESO_TTL_SEGUNDOS)
+    except Exception as exc:  # noqa: BLE001 - Redis opcional; BD actúa como respaldo
+        logger.warning('No se pudo guardar cancelación en caché para trabajo #%s: %s', trabajo_id, exc)
+
+
+def es_cancelacion_solicitada(trabajo_id: int) -> bool:
+    """Consulta caché y BD para verificar si el usuario solicitó cancelar el trabajo."""
+    try:
+        if bool(caches['default'].get(clave_cancelacion(trabajo_id))):
+            return True
+    except Exception as exc:  # noqa: BLE001 - fallback directo a BD
+        logger.warning('No se pudo leer cancelación en caché para trabajo #%s: %s', trabajo_id, exc)
+
+    fila = (
+        ImportacionTrabajo.objects.filter(pk=trabajo_id)
+        .values('estado', 'parametros_json')
+        .first()
+    )
+    if not fila:
+        return False
+    if fila['estado'] == 'CANCELADO':
+        return True
+    params = fila['parametros_json'] or {}
+    return bool(isinstance(params, dict) and params.get('cancelacion_solicitada'))
+
+
 def _porcentaje_entero(actual: int, total: int) -> int:
     if total <= 0 or actual <= 0:
         return 0
@@ -150,6 +183,24 @@ def progreso_para_trabajo(trabajo: ImportacionTrabajo) -> dict | None:
             'mensaje': 'Proceso completado correctamente.',
             'heartbeat': (trabajo.finalizado_en or timezone.now()).isoformat(),
         }
+    if trabajo.estado == 'CANCELADO':
+        resumen = trabajo.resumen_json or {}
+        if trabajo.tipo == 'CAPTURA_LOTE':
+            actual = int(resumen.get('total_procesados') or 0)
+            omitidos = int(resumen.get('omitidos') or 0)
+            total = actual + omitidos
+        else:
+            actual = 0
+            total = 0
+        return {
+            'trabajo_id': trabajo.id,
+            'fase': 'CANCELADO',
+            'actual': actual,
+            'total': total,
+            'porcentaje': _porcentaje_entero(actual, total) if total > 0 else 0,
+            'mensaje': 'Importación cancelada por el usuario.',
+            'heartbeat': (trabajo.finalizado_en or timezone.now()).isoformat(),
+        }
     return {
         'trabajo_id': trabajo.id,
         'fase': 'ERROR',
@@ -169,6 +220,7 @@ def serializar_trabajo(trabajo: ImportacionTrabajo) -> dict:
             'codigo': trabajo.almacen.codigo,
             'nombre': trabajo.almacen.nombre,
         }
+    params = trabajo.parametros_json or {}
     return {
         'id': trabajo.id,
         'trabajo_id': trabajo.id,
@@ -179,6 +231,7 @@ def serializar_trabajo(trabajo: ImportacionTrabajo) -> dict:
         'almacen': almacen,
         'archivos': [a.get('nombre') for a in (trabajo.archivos_meta_json or []) if isinstance(a, dict)],
         'intentos': trabajo.intentos,
+        'cancelacion_solicitada': bool(isinstance(params, dict) and params.get('cancelacion_solicitada')),
         'resumen': trabajo.resumen_json or {},
         'error_detalle': trabajo.error_detalle or '',
         'progreso': progreso_para_trabajo(trabajo),
@@ -266,6 +319,93 @@ def encolar_lote_capturas(*, empresa_id: int, usuario, archivos) -> ImportacionT
             raise
 
     reportar_progreso(trabajo.id, 'EN_COLA', 0, len(pares), 'Lote de capturas en cola esperando procesamiento...')
+    return trabajo
+
+
+def cancelar_trabajo_captura(*, trabajo_id: int, empresa_id: int, usuario=None) -> ImportacionTrabajo:
+    """
+    Solicita la cancelación cooperativa de un lote de captura OCR (`CAPTURA_LOTE`).
+    - Si está `EN_COLA`, pasa inmediatamente a `CANCELADO` y limpia staging sin consumir cuota IA.
+    - Si está `PROCESANDO`, marca la señal en BD y Redis para detenerse antes del siguiente archivo/llamada IA.
+    - Si ya finalizó (`COMPLETADO`, `ERROR`, `CANCELADO`), es idempotente y lo devuelve sin cambios.
+    """
+    ahora = timezone.now()
+    cancelado_inmediato = False
+    en_proceso = False
+
+    with transaction.atomic():
+        trabajo = (
+            ImportacionTrabajo.objects.select_for_update()
+            .filter(pk=trabajo_id, empresa_id=empresa_id, tipo='CAPTURA_LOTE')
+            .first()
+        )
+        if trabajo is None:
+            raise ImportacionTrabajo.DoesNotExist(f'Trabajo de captura #{trabajo_id} no encontrado.')
+
+        if trabajo.estado in ('COMPLETADO', 'ERROR', 'CANCELADO'):
+            return trabajo
+
+        params = dict(trabajo.parametros_json or {}) if isinstance(trabajo.parametros_json, dict) else {}
+        params['cancelacion_solicitada'] = True
+        if usuario is not None and getattr(usuario, 'id', None):
+            params['cancelado_por_id'] = usuario.id
+        trabajo.parametros_json = params
+
+        if trabajo.estado == 'EN_COLA':
+            archivos_meta = trabajo.archivos_meta_json or []
+            total_omitidos = len(archivos_meta) if isinstance(archivos_meta, list) else 0
+            trabajo.estado = 'CANCELADO'
+            trabajo.finalizado_en = ahora
+            trabajo.error_detalle = ''
+            trabajo.resumen_json = {
+                'total_procesados': 0,
+                'nuevos': 0,
+                'duplicados': 0,
+                'errores': 0,
+                'omitidos': total_omitidos,
+                'cancelado': True,
+                'ultima_captura_id': None,
+                'resultados': [
+                    {
+                        'nombre_archivo': a.get('nombre', 'archivo'),
+                        'tipo': None,
+                        'estado': 'CANCELADO',
+                        'captura_id': None,
+                        'serie_numero': None,
+                        'pendientes_homologacion': None,
+                        'semaforo': 'ANULADO',
+                        'detalle': 'Omitido por cancelación del usuario (sin consumo de cuota IA).',
+                    }
+                    for a in (archivos_meta if isinstance(archivos_meta, list) else [])
+                    if isinstance(a, dict)
+                ],
+            }
+            trabajo.save(update_fields=['estado', 'finalizado_en', 'error_detalle', 'parametros_json', 'resumen_json'])
+            cancelado_inmediato = True
+        else:
+            trabajo.save(update_fields=['parametros_json'])
+            en_proceso = True
+
+    marcar_cancelacion_cache(trabajo.id)
+    if cancelado_inmediato:
+        limpiar_staging(trabajo)
+        total_arch = len(trabajo.archivos_meta_json or []) if isinstance(trabajo.archivos_meta_json, list) else 0
+        reportar_progreso(
+            trabajo.id,
+            'CANCELADO',
+            0,
+            max(1, total_arch),
+            'Importación cancelada antes de iniciar (sin consumo de cuota IA).',
+        )
+    elif en_proceso:
+        actual_prog = leer_progreso(trabajo.id) or {}
+        reportar_progreso(
+            trabajo.id,
+            'PROCESANDO_ARCHIVOS',
+            int(actual_prog.get('actual') or 0),
+            int(actual_prog.get('total') or 0),
+            'Cancelación solicitada; deteniendo lote tras el archivo actual...',
+        )
     return trabajo
 
 
@@ -437,6 +577,45 @@ def _ejecutar_trabajo_captura_lote(trabajo_id: int, empresa_id: int, on_progreso
         return trabajo
 
     _revalidar_permisos_captura(trabajo)
+    if es_cancelacion_solicitada(trabajo_id):
+        archivos_meta = trabajo.archivos_meta_json or []
+        total_omitidos = len(archivos_meta) if isinstance(archivos_meta, list) else 0
+        resumen_cancel = {
+            'total_procesados': 0,
+            'nuevos': 0,
+            'duplicados': 0,
+            'errores': 0,
+            'omitidos': total_omitidos,
+            'cancelado': True,
+            'ultima_captura_id': None,
+            'resultados': [
+                {
+                    'nombre_archivo': a.get('nombre', 'archivo'),
+                    'tipo': None,
+                    'estado': 'CANCELADO',
+                    'captura_id': None,
+                    'serie_numero': None,
+                    'pendientes_homologacion': None,
+                    'semaforo': 'ANULADO',
+                    'detalle': 'Omitido por cancelación del usuario (sin consumo de cuota IA).',
+                }
+                for a in (archivos_meta if isinstance(archivos_meta, list) else [])
+                if isinstance(a, dict)
+            ],
+        }
+        with transaction.atomic():
+            trabajo_upd = ImportacionTrabajo.objects.select_for_update().get(pk=trabajo_id, empresa_id=empresa_id)
+            trabajo_upd.estado = 'CANCELADO'
+            trabajo_upd.resumen_json = resumen_cancel
+            trabajo_upd.error_detalle = ''
+            trabajo_upd.finalizado_en = timezone.now()
+            trabajo_upd.save(update_fields=['estado', 'resumen_json', 'error_detalle', 'finalizado_en'])
+        limpiar_staging(trabajo_upd)
+        reportar_progreso(
+            trabajo_upd.id, 'CANCELADO', 0, max(1, total_omitidos), 'Importación cancelada por el usuario.',
+        )
+        return trabajo_upd
+
     on_progreso('LEYENDO_ARCHIVOS', 'Cargando comprobantes desde staging...', 0, 1)
     pares = leer_archivos_staging(trabajo)
     archivos_subidos = [
@@ -449,21 +628,35 @@ def _ejecutar_trabajo_captura_lote(trabajo_id: int, empresa_id: int, on_progreso
         usuario=trabajo.usuario,
         archivos=archivos_subidos,
         on_progreso=on_progreso,
+        debe_cancelar=lambda: es_cancelacion_solicitada(trabajo_id),
     )
 
+    fue_cancelado = bool(resultado.get('cancelado')) or es_cancelacion_solicitada(trabajo_id)
     with transaction.atomic():
         trabajo_upd = ImportacionTrabajo.objects.select_for_update().get(pk=trabajo_id, empresa_id=empresa_id)
-        trabajo_upd.estado = 'COMPLETADO'
+        trabajo_upd.estado = 'CANCELADO' if fue_cancelado else 'COMPLETADO'
         trabajo_upd.resumen_json = resultado
         trabajo_upd.error_detalle = ''
         trabajo_upd.finalizado_en = timezone.now()
         trabajo_upd.save(update_fields=['estado', 'resumen_json', 'error_detalle', 'finalizado_en'])
 
     limpiar_staging(trabajo_upd)
-    total_final = int(resultado.get('total_procesados') or 1)
-    reportar_progreso(
-        trabajo_upd.id, 'COMPLETADO', total_final, total_final, 'Lote de capturas procesado correctamente.',
-    )
+    if fue_cancelado:
+        procesados = int(resultado.get('total_procesados') or 0)
+        omitidos = int(resultado.get('omitidos') or 0)
+        total_items = max(1, procesados + omitidos)
+        reportar_progreso(
+            trabajo_upd.id,
+            'CANCELADO',
+            procesados,
+            total_items,
+            f'Importación cancelada ({procesados} procesados, {omitidos} omitidos sin consumo de cuota IA).',
+        )
+    else:
+        total_final = int(resultado.get('total_procesados') or 1)
+        reportar_progreso(
+            trabajo_upd.id, 'COMPLETADO', total_final, total_final, 'Lote de capturas procesado correctamente.',
+        )
     return trabajo_upd
 
 

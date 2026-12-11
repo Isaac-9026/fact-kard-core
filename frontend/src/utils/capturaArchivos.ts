@@ -1,3 +1,5 @@
+import { decimalOCero } from './decimal.ts';
+
 /**
  * Bloque 14 — reglas de archivo de la captura (mismas que valida el backend en
  * `apps/documentos/uploads.py`). Se muestran en pantalla y se verifican antes de subir para
@@ -154,15 +156,89 @@ export type SemaforoFiltro =
 export interface CapturaConSemaforo {
   id: number;
   tipo: string;
+  ruta_archivo?: string | null;
+  creado_en?: string;
+  documento_id?: number | null;
+  documento_estado?: string | null;
   documento_serie_numero?: string | null;
   estado_operativo?: {
     semaforo: Exclude<SemaforoFiltro, 'TODOS'>;
+    puede_confirmar?: boolean;
     resumen?: {
       serie_numero?: string;
+      fecha_emision?: string;
+      total?: string;
       contraparte_documento?: string;
       contraparte_nombre?: string;
     };
   };
+}
+
+export type TipoFiltroCaptura = 'TODOS' | 'XML' | 'PDF' | 'IMAGEN' | 'ESCANER';
+
+export type OrdenCapturaBandeja = 'RECIENTES' | 'ESTADO' | 'FECHA_DESC' | 'TOTAL_DESC' | 'PROVEEDOR';
+
+export interface ResumenColaLoteMixto {
+  total: number;
+  xml: number;
+  ocr: number;
+  zip: number;
+  debeForzarAsincrono: boolean;
+  requiereConfirmacionIa: boolean;
+}
+
+export const resumirColaLoteMixto = (
+  archivos: readonly { name: string; size: number }[]
+): ResumenColaLoteMixto => {
+  let xml = 0;
+  let ocr = 0;
+  let zip = 0;
+
+  for (const archivo of archivos) {
+    const ext = extension(archivo.name);
+    if (ext === '.xml') xml += 1;
+    else if (ext === '.zip') zip += 1;
+    else if (['.pdf', '.jpg', '.jpeg', '.png', '.tif', '.tiff'].includes(ext)) ocr += 1;
+  }
+
+  return {
+    total: archivos.length,
+    xml,
+    ocr,
+    zip,
+    debeForzarAsincrono: ocr >= 2 || zip >= 1,
+    requiereConfirmacionIa: ocr > 3 || zip >= 1,
+  };
+};
+
+export const nombreArchivoCaptura = (rutaArchivo?: string | null): string => {
+  if (!rutaArchivo) return '';
+  const base = rutaArchivo.split(/[\\/]/).pop() ?? '';
+  if (!base) return '';
+  const matchHash = /^([0-9a-f]{64})(\.[a-z0-9]+)$/i.exec(base);
+  if (matchHash) {
+    return `${matchHash[1].slice(0, 8)}…${matchHash[2].toLowerCase()}`;
+  }
+  return base;
+};
+
+export const esCapturaDescartable = (c: {
+  documento_id?: number | null;
+  documento_estado?: string | null;
+}): boolean => c.documento_id === null || c.documento_id === undefined || c.documento_estado === 'BORRADOR';
+
+const PRIORIDAD_ESTADO_ORDEN: Record<Exclude<SemaforoFiltro, 'TODOS'>, number> = {
+  REQUIERE_CORRECCION: 0,
+  PENDIENTE_HOMOLOGACION: 1,
+  LISTO_PARA_CONFIRMAR: 2,
+  CONFIRMADO: 3,
+  ANULADO: 4,
+};
+
+export interface OpcionesFiltroBandeja {
+  tipoFiltro?: TipoFiltroCaptura;
+  soloIds?: ReadonlySet<number> | null;
+  orden?: OrdenCapturaBandeja;
 }
 
 export const contarPorSemaforo = (capturas: readonly CapturaConSemaforo[]): Record<SemaforoFiltro, number> => {
@@ -184,19 +260,71 @@ export const contarPorSemaforo = (capturas: readonly CapturaConSemaforo[]): Reco
 export const filtrarCapturasBandeja = <T extends CapturaConSemaforo>(
   capturas: readonly T[],
   filtroSemaforo: SemaforoFiltro,
-  busqueda: string
+  busqueda: string,
+  opciones: OpcionesFiltroBandeja = {}
 ): T[] => {
+  const { tipoFiltro = 'TODOS', soloIds = null, orden = 'RECIENTES' } = opciones;
   const q = busqueda.trim().toLowerCase();
-  return capturas.filter((c) => {
+
+  const filtradas = capturas.filter((c) => {
+    if (soloIds && !soloIds.has(c.id)) return false;
     const sem = c.estado_operativo?.semaforo ?? 'REQUIERE_CORRECCION';
     if (filtroSemaforo !== 'TODOS' && sem !== filtroSemaforo) return false;
+    if (tipoFiltro !== 'TODOS' && (c.tipo || '').toUpperCase() !== tipoFiltro) return false;
     if (!q) return true;
     const sn = (c.estado_operativo?.resumen?.serie_numero || c.documento_serie_numero || '').toLowerCase();
     const doc = (c.estado_operativo?.resumen?.contraparte_documento || '').toLowerCase();
     const nombre = (c.estado_operativo?.resumen?.contraparte_nombre || '').toLowerCase();
     const tipo = (c.tipo || '').toLowerCase();
-    return sn.includes(q) || doc.includes(q) || nombre.includes(q) || tipo.includes(q) || `#${c.id}`.includes(q);
+    const archivo = nombreArchivoCaptura(c.ruta_archivo).toLowerCase();
+    return (
+      sn.includes(q) ||
+      doc.includes(q) ||
+      nombre.includes(q) ||
+      tipo.includes(q) ||
+      archivo.includes(q) ||
+      `#${c.id}`.includes(q)
+    );
   });
+
+  if (orden === 'RECIENTES') {
+    return filtradas;
+  }
+
+  const copia = [...filtradas];
+  copia.sort((a, b) => {
+    if (orden === 'ESTADO') {
+      const pa = PRIORIDAD_ESTADO_ORDEN[a.estado_operativo?.semaforo ?? 'REQUIERE_CORRECCION'];
+      const pb = PRIORIDAD_ESTADO_ORDEN[b.estado_operativo?.semaforo ?? 'REQUIERE_CORRECCION'];
+      if (pa !== pb) return pa - pb;
+      return b.id - a.id;
+    }
+    if (orden === 'FECHA_DESC') {
+      const fa = a.estado_operativo?.resumen?.fecha_emision || '';
+      const fb = b.estado_operativo?.resumen?.fecha_emision || '';
+      if (fa !== fb) return fb.localeCompare(fa);
+      return b.id - a.id;
+    }
+    if (orden === 'TOTAL_DESC') {
+      const ta = decimalOCero(a.estado_operativo?.resumen?.total);
+      const tb = decimalOCero(b.estado_operativo?.resumen?.total);
+      const cmp = tb.cmp(ta);
+      if (cmp !== 0) return cmp;
+      return b.id - a.id;
+    }
+    if (orden === 'PROVEEDOR') {
+      const na = (a.estado_operativo?.resumen?.contraparte_nombre || '').toLowerCase();
+      const nb = (b.estado_operativo?.resumen?.contraparte_nombre || '').toLowerCase();
+      if (na !== nb) {
+        if (!na) return 1;
+        if (!nb) return -1;
+        return na.localeCompare(nb);
+      }
+      return b.id - a.id;
+    }
+    return b.id - a.id;
+  });
+  return copia;
 };
 
 export const esTrabajoCapturaActivo = (trabajo?: { estado?: string } | null): boolean =>

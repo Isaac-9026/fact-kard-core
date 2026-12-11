@@ -297,3 +297,165 @@ class CapturaMasivaYConfirmacionKardexTests(Bloque2Fixture, TestCase):
             HTTP_X_EMPRESA_ID=str(self.empresa.id),
         )
         self.assertEqual(resp_lector.status_code, 403)
+
+    @override_settings(GEMINI_API_KEY='test-key')
+    @patch('urllib.request.urlopen')
+    def test_cancelar_trabajo_captura_en_cola_evita_consumo_ia(self, mock_urlopen):
+        archivos = [
+            SimpleUploadedFile(f'cola_{i}.pdf', f'%PDF-1.4\n%cola {i}\n%%EOF'.encode(), content_type='application/pdf')
+            for i in range(4)
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with override_settings(IMPORTACION_STAGING_DIR=Path(tmp) / 'staging'):
+                resp = self.client.post(
+                    reverse('documento-captura-subir-lote'),
+                    {'archivos': archivos},
+                    format='multipart',
+                    **self.headers,
+                )
+                self.assertEqual(resp.status_code, 202, resp.data)
+                trabajo_id = resp.data['trabajo_id']
+
+                # Otra empresa no puede cancelar este trabajo
+                resp_otro = self.client.post(
+                    reverse('documento-captura-trabajo-cancelar', args=[trabajo_id]),
+                    {},
+                    format='json',
+                    **self.headers_otra,
+                )
+                self.assertEqual(resp_otro.status_code, 404)
+
+                # Empresa propietaria cancela antes de que el worker lo tome
+                resp_cancel = self.client.post(
+                    reverse('documento-captura-trabajo-cancelar', args=[trabajo_id]),
+                    {},
+                    format='json',
+                    **self.headers,
+                )
+                self.assertEqual(resp_cancel.status_code, 200, resp_cancel.data)
+                self.assertEqual(resp_cancel.data['estado'], 'CANCELADO')
+                self.assertEqual(resp_cancel.data['resumen']['omitidos'], 4)
+                self.assertTrue(resp_cancel.data['resumen']['cancelado'])
+
+                # El worker no reclama un trabajo ya CANCELADO ni invoca a Gemini
+                self.assertIsNone(procesar_siguiente_trabajo())
+                mock_urlopen.assert_not_called()
+                self.assertEqual(DocumentoCaptura.objects.filter(empresa=self.empresa).count(), 0)
+
+    @override_settings(GEMINI_API_KEY='test-key')
+    @patch('urllib.request.urlopen')
+    def test_cancelacion_cooperativa_a_mitad_de_lote_detiene_gemini(self, mock_urlopen):
+        archivos = [
+            SimpleUploadedFile(f'mid_{i}.pdf', f'%PDF-1.4\n%mid {i}\n%%EOF'.encode(), content_type='application/pdf')
+            for i in range(4)
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with override_settings(IMPORTACION_STAGING_DIR=Path(tmp) / 'staging'):
+                resp = self.client.post(
+                    reverse('documento-captura-subir-lote'),
+                    {'archivos': archivos},
+                    format='multipart',
+                    **self.headers,
+                )
+                self.assertEqual(resp.status_code, 202)
+                trabajo_id = resp.data['trabajo_id']
+
+                def _gemini_y_cancelar(*args, **kwargs):
+                    # Tras procesar la 1ra llamada a Gemini, el usuario solicita cancelación
+                    self.client.post(
+                        reverse('documento-captura-trabajo-cancelar', args=[trabajo_id]),
+                        {},
+                        format='json',
+                        **self.headers,
+                    )
+                    return _mock_gemini_response(RUC_PROV_A, self.empresa.ruc, 'F005', '501')
+
+                mock_urlopen.side_effect = _gemini_y_cancelar
+
+                trabajo_hecho = procesar_siguiente_trabajo()
+                self.assertIsNotNone(trabajo_hecho)
+                self.assertEqual(trabajo_hecho.estado, 'CANCELADO')
+                self.assertEqual(mock_urlopen.call_count, 1)
+                self.assertEqual(trabajo_hecho.resumen_json['nuevos'], 1)
+                self.assertEqual(trabajo_hecho.resumen_json['omitidos'], 3)
+                self.assertTrue(trabajo_hecho.resumen_json['cancelado'])
+                self.assertEqual(DocumentoCaptura.objects.filter(empresa=self.empresa).count(), 1)
+
+    def test_descartar_lote_capturas_elimina_pendientes_y_borradores_pero_protege_confirmados(self):
+        # 1) Captura pendiente (sin documento)
+        xml1 = self._crear_xml(serie='F401', numero='0001')
+        c1 = self.client.post(
+            reverse('documento-captura-subir'),
+            {'archivo': SimpleUploadedFile('F401-0001.xml', xml1.encode(), content_type='application/xml'), 'tipo': 'XML'},
+            format='multipart',
+            **self.headers,
+        ).data
+
+        # 2) Captura con borrador sin serie
+        xml2 = self._crear_xml(serie='F401', numero='0002')
+        c2 = self.client.post(
+            reverse('documento-captura-subir'),
+            {'archivo': SimpleUploadedFile('F401-0002.xml', xml2.encode(), content_type='application/xml'), 'tipo': 'XML'},
+            format='multipart',
+            **self.headers,
+        ).data
+        self._homologar(c2['id'])
+        self.assertEqual(self.generar_borrador(c2['id']).status_code, 201)
+
+        # 3) Captura confirmada en Kardex (debe omitirse; reutiliza equivalencia ya registrada)
+        xml3 = self._crear_xml(serie='F401', numero='0003')
+        c3 = self.client.post(
+            reverse('documento-captura-subir'),
+            {'archivo': SimpleUploadedFile('F401-0003.xml', xml3.encode(), content_type='application/xml'), 'tipo': 'XML'},
+            format='multipart',
+            **self.headers,
+        ).data
+        resp_conf = self.client.post(
+            reverse('documento-captura-aprobar-confirmar'),
+            {'captura_id': c3['id'], 'almacen_id': self.almacen.id},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(resp_conf.status_code, 200)
+
+        # Aislamiento multiempresa: Empresa B no puede descartar capturas de Empresa A
+        resp_b = self.client.post(
+            reverse('documento-captura-descartar-lote'),
+            {'captura_ids': [c1['id'], c2['id']]},
+            format='json',
+            **self.headers_otra,
+        )
+        self.assertEqual(resp_b.status_code, 200)
+        self.assertEqual(resp_b.data['eliminados'], 0)
+        self.assertEqual(resp_b.data['errores'], 2)
+
+        # Empresa A ejecuta descarte masivo mixto
+        resp_del = self.client.post(
+            reverse('documento-captura-descartar-lote'),
+            {'captura_ids': [c1['id'], c2['id'], c3['id']]},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(resp_del.status_code, 200, resp_del.data)
+        self.assertEqual(resp_del.data['eliminados'], 2)
+        self.assertEqual(resp_del.data['omitidos'], 1)
+        self.assertEqual(resp_del.data['errores'], 0)
+        self.assertFalse(DocumentoCaptura.objects.filter(pk__in=[c1['id'], c2['id']]).exists())
+        self.assertTrue(DocumentoCaptura.objects.filter(pk=c3['id']).exists())
+        self.assertTrue(Auditoria.objects.filter(empresa_id=self.empresa.id, accion='DESCARTAR_LOTE_CAPTURAS').exists())
+
+        # Rol CONSULTA recibe 403 Forbidden
+        lector = Usuario.objects.create(username='lector_del', email='lector_del@test.pe', password_hash='x')
+        lector.set_password('Password123!')
+        lector.save(update_fields=['password_hash'])
+        UsuarioEmpresa.objects.create(usuario=lector, empresa=self.empresa, rol='CONSULTA', activo=True)
+        self.client.force_authenticate(user=lector)
+        resp_lector = self.client.post(
+            reverse('documento-captura-descartar-lote'),
+            {'captura_ids': [c3['id']]},
+            format='json',
+            HTTP_X_EMPRESA_ID=str(self.empresa.id),
+        )
+        self.assertEqual(resp_lector.status_code, 403)

@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAPTURA_MAX_BYTES, DESCRIPCION_TIPO_CAPTURA, PASOS_CAPTURA, acceptCaptura, acceptCapturaLoteMixto,
-  contarPorSemaforo, esTrabajoCapturaActivo, filtrarCapturasBandeja, formatearTamanoKB,
-  formatosVisibles, pasoActualCaptura, tipoSugerido, validarArchivoCaptura, validarArchivoLoteMixto,
+  contarPorSemaforo, esCapturaDescartable, esTrabajoCapturaActivo, filtrarCapturasBandeja, formatearTamanoKB,
+  formatosVisibles, nombreArchivoCaptura, pasoActualCaptura, resumirColaLoteMixto, tipoSugerido,
+  validarArchivoCaptura, validarArchivoLoteMixto,
 } from './capturaArchivos.ts';
 
 test('formatos visibles y accept iguales a los del backend (uploads.PERMITIDOS)', () => {
@@ -95,4 +96,84 @@ test('semáforo de bandeja: conteos, filtrado y estado de trabajo activo', () =>
   assert.equal(esTrabajoCapturaActivo({ estado: 'EN_COLA' }), true);
   assert.equal(esTrabajoCapturaActivo({ estado: 'PROCESANDO' }), true);
   assert.equal(esTrabajoCapturaActivo({ estado: 'COMPLETADO' }), false);
+  assert.equal(esTrabajoCapturaActivo({ estado: 'CANCELADO' }), false);
+});
+
+test('pre-flight cuota IA, filtrado avanzado, ordenamiento y nombre limpio de archivo', () => {
+  const soloXml = resumirColaLoteMixto([
+    { name: 'a.xml', size: 100 },
+    { name: 'b.xml', size: 100 },
+  ]);
+  assert.deepEqual(soloXml, {
+    total: 2,
+    xml: 2,
+    ocr: 0,
+    zip: 0,
+    debeForzarAsincrono: false,
+    requiereConfirmacionIa: false,
+  });
+
+  const dosPdf = resumirColaLoteMixto([
+    { name: 'a.pdf', size: 100 },
+    { name: 'b.png', size: 100 },
+  ]);
+  assert.equal(dosPdf.debeForzarAsincrono, true);
+  assert.equal(dosPdf.requiereConfirmacionIa, false);
+
+  const conZip = resumirColaLoteMixto([{ name: 'lote.zip', size: 100 }]);
+  assert.equal(conZip.debeForzarAsincrono, true);
+  assert.equal(conZip.requiereConfirmacionIa, true);
+
+  assert.equal(nombreArchivoCaptura('uploads/xml/F001-123.xml'), 'F001-123.xml');
+  assert.equal(
+    nombreArchivoCaptura('capturas_tmp/empresa_1/' + 'a'.repeat(64) + '.pdf'),
+    'aaaaaaaa….pdf'
+  );
+
+  assert.equal(esCapturaDescartable({ documento_id: null }), true);
+  assert.equal(esCapturaDescartable({ documento_id: 10, documento_estado: 'BORRADOR' }), true);
+  assert.equal(esCapturaDescartable({ documento_id: 10, documento_estado: 'CONFIRMADO' }), false);
+
+  const caps = [
+    {
+      id: 1,
+      tipo: 'XML',
+      ruta_archivo: 'uploads/xml/f1.xml',
+      estado_operativo: {
+        semaforo: 'CONFIRMADO' as const,
+        resumen: { serie_numero: 'F001-1', total: '50.00', fecha_emision: '2026-01-01', contraparte_nombre: 'ZETA' },
+      },
+    },
+    {
+      id: 2,
+      tipo: 'PDF',
+      ruta_archivo: 'capturas_tmp/empresa_1/scan.pdf',
+      estado_operativo: {
+        semaforo: 'REQUIERE_CORRECCION' as const,
+        resumen: { serie_numero: '', total: '300.00', fecha_emision: '2026-02-10', contraparte_nombre: 'ALFA' },
+      },
+    },
+    {
+      id: 3,
+      tipo: 'PDF',
+      ruta_archivo: 'capturas_tmp/empresa_1/doc3.pdf',
+      estado_operativo: {
+        semaforo: 'LISTO_PARA_CONFIRMAR' as const,
+        resumen: { serie_numero: 'F002-9', total: '120.50', fecha_emision: '2026-01-20', contraparte_nombre: 'BETA' },
+      },
+    },
+  ];
+
+  assert.deepEqual(
+    filtrarCapturasBandeja(caps, 'TODOS', '', { tipoFiltro: 'PDF', orden: 'ESTADO' }).map((x) => x.id),
+    [2, 3]
+  );
+  assert.deepEqual(
+    filtrarCapturasBandeja(caps, 'TODOS', '', { orden: 'TOTAL_DESC' }).map((x) => x.id),
+    [2, 3, 1]
+  );
+  assert.deepEqual(
+    filtrarCapturasBandeja(caps, 'TODOS', '', { soloIds: new Set([1, 3]) }).map((x) => x.id),
+    [1, 3]
+  );
 });

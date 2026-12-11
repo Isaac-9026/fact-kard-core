@@ -573,6 +573,21 @@ class CapturaAprobarConfirmarSerializer(serializers.Serializer):
         return attrs
 
 
+class CapturaDescartarLoteSerializer(serializers.Serializer):
+    captura_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=True,
+        allow_empty=False,
+        max_length=100,
+    )
+
+    def validate_captura_ids(self, value):
+        ids = list(dict.fromkeys(value or []))
+        if not ids:
+            raise serializers.ValidationError('Seleccione al menos una captura para descartar.')
+        return ids
+
+
 class DocumentoCuotaSerializer(serializers.ModelSerializer):
     class Meta:
         model = DocumentoCuota

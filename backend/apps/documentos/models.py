@@ -553,6 +553,7 @@ class ImportacionTrabajo(models.Model):
         ('PROCESANDO', 'Procesando'),
         ('COMPLETADO', 'Completado'),
         ('ERROR', 'Error'),
+        ('CANCELADO', 'Cancelado'),
     )
 
     empresa = models.ForeignKey(
@@ -592,7 +593,7 @@ class ImportacionTrabajo(models.Model):
                 name='chk_imp_trabajo_tipo',
             ),
             models.CheckConstraint(
-                condition=models.Q(estado__in=['EN_COLA', 'PROCESANDO', 'COMPLETADO', 'ERROR']),
+                condition=models.Q(estado__in=['EN_COLA', 'PROCESANDO', 'COMPLETADO', 'ERROR', 'CANCELADO']),
                 name='chk_imp_trabajo_estado',
             ),
             models.UniqueConstraint(

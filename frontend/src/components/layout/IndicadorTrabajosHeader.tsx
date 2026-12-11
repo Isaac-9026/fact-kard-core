@@ -54,6 +54,8 @@ export const IndicadorTrabajosHeader: React.FC = () => {
           const titulo = tituloTipoTrabajo(job.tipo);
           if (job.estado === 'COMPLETADO') {
             toast.success(`${titulo} finalizó correctamente.`, { titulo });
+          } else if (job.estado === 'CANCELADO') {
+            toast.info(`${titulo} fue cancelada.`, { titulo });
           } else {
             toast.error(job.error_detalle || `${titulo} finalizó con error.`, { titulo });
           }

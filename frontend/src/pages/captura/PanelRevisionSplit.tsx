@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   FileCode,
   FileText,
@@ -52,6 +54,12 @@ interface PanelRevisionSplitProps {
   onSolicitarDescartar: (captura: DocumentoCaptura) => void;
   onError: (msg: string) => void;
   onSuccess: (msg: string) => void;
+  indiceActual?: number;
+  totalLista?: number;
+  onAnterior?: () => void;
+  onSiguiente?: () => void;
+  enDrawer?: boolean;
+  bloquearEscape?: boolean;
 }
 
 const ETIQUETA_CAMPO: Record<string, string> = {
@@ -118,6 +126,12 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
   onSolicitarDescartar,
   onError,
   onSuccess,
+  indiceActual,
+  totalLista,
+  onAnterior,
+  onSiguiente,
+  enDrawer = false,
+  bloquearEscape = false,
 }) => {
   const [editCampoId, setEditCampoId] = useState<number | null>(null);
   const [editValor, setEditValor] = useState('');
@@ -164,10 +178,37 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
   }, [captura.id, captura.tipo]);
 
   useEffect(() => {
-    return () => {
-      if (localUrl) URL.revokeObjectURL(localUrl);
-    };
+    if (localUrl) {
+      return () => {
+        URL.revokeObjectURL(localUrl);
+      };
+    }
+    return undefined;
   }, [localUrl]);
+
+  useEffect(() => {
+    if (!enDrawer) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (pantallaCompleta || bloquearEscape) return;
+      if (document.querySelector('[data-confirm-dialog="true"]')) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCerrar();
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.altKey && e.key === 'ArrowLeft' && onAnterior) {
+        e.preventDefault();
+        onAnterior();
+      } else if (e.altKey && e.key === 'ArrowRight' && onSiguiente) {
+        e.preventDefault();
+        onSiguiente();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [enDrawer, pantallaCompleta, bloquearEscape, onCerrar, onAnterior, onSiguiente]);
 
   const handleArchivoLocal = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -245,28 +286,61 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
   };
 
   return (
-    <Card className="border-slate-200 shadow-sm">
-      <CardHeader className="p-4 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+    <Card className={enDrawer ? 'border-slate-200 shadow-2xl h-full flex flex-col overflow-hidden' : 'border-slate-200 shadow-sm'}>
+      <CardHeader className="p-3.5 sm:px-4 border-b border-slate-200 bg-slate-50/90 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Badge variant="neutral">{captura.tipo}</Badge>
-          <CardTitle className="text-sm font-mono">
+          <CardTitle className="text-sm font-mono truncate">
             {op?.resumen?.serie_numero || captura.documento_serie_numero || `Captura #${captura.id}`}
           </CardTitle>
           {op?.resumen?.contraparte_nombre && (
-            <span className="text-xs text-slate-600 truncate max-w-[260px]">
+            <span className="text-xs text-slate-600 truncate max-w-[280px]">
               · {op.resumen.contraparte_nombre}
             </span>
           )}
         </div>
-        <Button type="button" variant="ghost" size="sm" onClick={onCerrar} className="h-7 text-xs">
-          <X className="h-3.5 w-3.5 mr-1" /> Cerrar panel
-        </Button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {typeof indiceActual === 'number' && typeof totalLista === 'number' && totalLista > 0 && (
+            <div className="inline-flex items-center gap-1 mr-2 rounded-md border border-slate-200 bg-white px-1.5 py-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="h-6 w-6"
+                disabled={!onAnterior}
+                onClick={onAnterior}
+                title="Comprobante anterior (Alt + ←)"
+                aria-label="Comprobante anterior"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+              <span className="text-[11px] font-mono text-slate-600 px-1">
+                {indiceActual + 1} / {totalLista}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="h-6 w-6"
+                disabled={!onSiguiente}
+                onClick={onSiguiente}
+                title="Comprobante siguiente (Alt + →)"
+                aria-label="Comprobante siguiente"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          )}
+          <Button type="button" variant="ghost" size="sm" onClick={onCerrar} className="h-7 text-xs">
+            <X className="h-3.5 w-3.5 mr-1" /> Cerrar
+          </Button>
+        </div>
       </CardHeader>
 
-      <CardContent className="p-4">
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <CardContent className={enDrawer ? 'p-4 flex-1 min-h-0 overflow-y-auto xl:overflow-hidden' : 'p-4'}>
+        <div className={enDrawer ? 'grid grid-cols-1 xl:grid-cols-12 gap-4 xl:h-full' : 'grid grid-cols-1 xl:grid-cols-12 gap-4'}>
           {/* Columna izquierda: Visor de archivo / XML */}
-          <div className="xl:col-span-5 space-y-2">
+          <div className={enDrawer ? 'xl:col-span-5 flex flex-col gap-2 min-h-0' : 'xl:col-span-5 space-y-2'}>
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-700">Documento original</span>
               {previewUrl && previewTipo !== 'xml' && (
@@ -330,11 +404,11 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
                 </div>
               </div>
             ) : previewUrl && previewTipo === 'pdf' ? (
-              <div className="h-[460px] rounded-lg border border-slate-200 overflow-hidden bg-white">
+              <div className={enDrawer ? 'flex-1 min-h-[380px] rounded-lg border border-slate-200 overflow-hidden bg-white' : 'h-[460px] rounded-lg border border-slate-200 overflow-hidden bg-white'}>
                 <iframe src={previewUrl} title="Vista previa PDF" className="w-full h-full" />
               </div>
             ) : previewUrl && previewTipo === 'image' ? (
-              <div className="h-[460px] rounded-lg border border-slate-200 bg-slate-100 overflow-auto flex items-center justify-center p-2">
+              <div className={enDrawer ? 'flex-1 min-h-[380px] rounded-lg border border-slate-200 bg-slate-100 overflow-auto flex items-center justify-center p-2' : 'h-[460px] rounded-lg border border-slate-200 bg-slate-100 overflow-auto flex items-center justify-center p-2'}>
                 <img
                   src={previewUrl}
                   alt="Comprobante escaneado"
@@ -359,7 +433,7 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
           </div>
 
           {/* Columna derecha: Semáforo, Cabecera, Líneas + Homologación y Acciones */}
-          <div className="xl:col-span-7 space-y-4">
+          <div className={enDrawer ? 'xl:col-span-7 xl:overflow-y-auto xl:pr-1 space-y-4 min-h-0' : 'xl:col-span-7 space-y-4'}>
             {/* Banner de estado */}
             {semaforo === 'LISTO_PARA_CONFIRMAR' && (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">

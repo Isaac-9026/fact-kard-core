@@ -12,7 +12,7 @@ import zipfile
 import zlib
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -521,6 +521,7 @@ def _extraer_ocr_gemini(
     mime_type: str,
     api_key: str,
     model: str = 'gemini-2.5-flash',
+    debe_cancelar: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """
     Extracción multimodal de comprobantes peruanos (SUNAT) mediante Gemini.
@@ -612,6 +613,8 @@ def _extraer_ocr_gemini(
         url_actual = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo_actual}:generateContent?key={api_key}"
         intentos_modelo = 2 if idx_m == 0 else 1
         for intento in range(intentos_modelo):
+            if debe_cancelar and debe_cancelar():
+                raise _CancelacionCapturaError('Importación cancelada por el usuario.')
             req = urllib.request.Request(
                 url_actual,
                 data=body_bytes,
@@ -986,7 +989,17 @@ def _extraer_ocr_gemini(
     }
 
 
-def extraer_ocr_basico(content: bytes, filename: str, texto_ocr: Optional[str] = None) -> Dict[str, Any]:
+class _CancelacionCapturaError(Exception):
+    """Señal interna para abortar extracción OCR cuando el usuario canceló el lote."""
+
+
+def extraer_ocr_basico(
+    content: bytes,
+    filename: str,
+    texto_ocr: Optional[str] = None,
+    *,
+    debe_cancelar: Optional[Callable[[], bool]] = None,
+) -> Dict[str, Any]:
     """
     Extracción OCR para comprobantes en PDF, Imagen (.jpg, .jpeg, .png, .webp) o Escáner (.tif/.tiff).
     Arquitectura en cascada:
@@ -1023,6 +1036,8 @@ def extraer_ocr_basico(content: bytes, filename: str, texto_ocr: Optional[str] =
             mime_type = None
 
     if api_key and mime_type and contenido_ia:
+        if debe_cancelar and debe_cancelar():
+            raise _CancelacionCapturaError('Importación cancelada por el usuario.')
         try:
             return _extraer_ocr_gemini(
                 content=contenido_ia,
@@ -1030,7 +1045,10 @@ def extraer_ocr_basico(content: bytes, filename: str, texto_ocr: Optional[str] =
                 mime_type=mime_type,
                 api_key=api_key,
                 model=model,
+                debe_cancelar=debe_cancelar,
             )
+        except _CancelacionCapturaError:
+            raise
         except Exception as exc:
             logger.warning(
                 "Fallo en llamada a Gemini (%s): %s. Procediendo a Nivel 3 (fallback local).",
@@ -1066,6 +1084,7 @@ def procesar_subida_captura(
     tipo: str,
     texto_ocr: Optional[str] = None,
     nombre_archivo: Optional[str] = None,
+    debe_cancelar: Optional[Callable[[], bool]] = None,
 ) -> Tuple[DocumentoCaptura, bool]:
     """
     Procesa un archivo XML o PDF/Imagen/Escáner:
@@ -1150,7 +1169,7 @@ def procesar_subida_captura(
 
             else:
                 # OCR para PDF, IMAGEN o ESCANER
-                datos = extraer_ocr_basico(content, archivo.name, texto_ocr)
+                datos = extraer_ocr_basico(content, archivo.name, texto_ocr, debe_cancelar=debe_cancelar)
                 for nombre, tupla in datos['cabecera'].items():
                     valor, conf = tupla
                     CapturaCampo.objects.create(
@@ -2704,12 +2723,26 @@ def _resultado_error_lote(nombre: str, detalle: str, tipo: Optional[str] = None)
     }
 
 
+def _resultado_cancelado_lote(nombre: str, tipo: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        'nombre_archivo': nombre,
+        'tipo': tipo,
+        'estado': 'CANCELADO',
+        'captura_id': None,
+        'serie_numero': None,
+        'pendientes_homologacion': None,
+        'semaforo': 'ANULADO',
+        'detalle': 'Omitido por cancelación del usuario (sin consumo de cuota IA).',
+    }
+
+
 def procesar_lote_capturas_mixto(
     *,
     empresa_id: int,
     usuario,
     archivos: List[Any],
     on_progreso=None,
+    debe_cancelar: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """
     Procesa un lote unificado de XML, PDF, Imágenes (.jpg/.png), Escáner (.tif/.tiff) y ZIPs mixtos.
@@ -2827,8 +2860,15 @@ def procesar_lote_capturas_mixto(
     empresa = Empresa.objects.filter(pk=empresa_id).first()
     tiene_almacen = Almacen.objects.filter(empresa_id=empresa_id, activo=True).exists()
     total_items = len(items_a_procesar)
+    cancelado = False
 
     for idx, (nombre_orig, tipo_captura, file_obj) in enumerate(items_a_procesar, start=1):
+        if debe_cancelar and debe_cancelar():
+            cancelado = True
+            for rem_nombre, rem_tipo, _ in items_a_procesar[idx - 1:]:
+                resultados.append(_resultado_cancelado_lote(rem_nombre, rem_tipo))
+            break
+
         if on_progreso is not None:
             on_progreso('PROCESANDO_ARCHIVOS', f'Procesando {idx}/{total_items}: {nombre_orig}', idx - 1, total_items)
         try:
@@ -2844,6 +2884,7 @@ def procesar_lote_capturas_mixto(
                 archivo=file_obj,
                 tipo=tipo_captura,
                 nombre_archivo=nombre_saneado,
+                debe_cancelar=debe_cancelar,
             )
             estado_op = evaluar_estado_operativo_captura(
                 captura, empresa=empresa, almacenes_activos=tiene_almacen,
@@ -2867,20 +2908,140 @@ def procesar_lote_capturas_mixto(
                 'detalle': detalle_item,
             })
             ultima_captura_id = captura.id
+        except _CancelacionCapturaError:
+            cancelado = True
+            for rem_nombre, rem_tipo, _ in items_a_procesar[idx - 1:]:
+                resultados.append(_resultado_cancelado_lote(rem_nombre, rem_tipo))
+            break
         except ValidationError as exc:
             resultados.append(_resultado_error_lote(nombre_orig, _texto_validacion(exc), tipo_captura))
         except Exception as exc:  # noqa: BLE001
             resultados.append(_resultado_error_lote(nombre_orig, str(exc), tipo_captura))
         finally:
-            if on_progreso is not None:
+            if not cancelado and on_progreso is not None:
                 on_progreso('PROCESANDO_ARCHIVOS', f'Procesado {idx}/{total_items}: {nombre_orig}', idx, total_items)
 
+    omitidos = sum(1 for r in resultados if r['estado'] == 'CANCELADO')
     return {
-        'total_procesados': len(resultados),
+        'total_procesados': sum(1 for r in resultados if r['estado'] != 'CANCELADO'),
         'nuevos': sum(1 for r in resultados if r['estado'] == 'NUEVO'),
         'duplicados': sum(1 for r in resultados if r['estado'] == 'DUPLICADO_REUTILIZADO'),
         'errores': sum(1 for r in resultados if r['estado'] == 'ERROR'),
+        'omitidos': omitidos,
+        'cancelado': cancelado,
         'ultima_captura_id': ultima_captura_id,
+        'resultados': resultados,
+    }
+
+
+def descartar_lote_capturas(
+    *,
+    captura_ids: List[int],
+    empresa_id: int,
+    usuario,
+) -> Dict[str, Any]:
+    """
+    Descarta en lote capturas pendientes o vinculadas a comprobantes en BORRADOR sin serie asignada.
+    Omite de forma segura capturas asociadas a comprobantes CONFIRMADO / ANULADO o con pagos.
+    """
+    from apps.documentos.services import eliminar_borrador_documento
+
+    ids_limpios = list(dict.fromkeys(int(cid) for cid in (captura_ids or [])))
+    if not ids_limpios:
+        raise ValidationError({'captura_ids': 'Seleccione al menos una captura para descartar.'})
+    if len(ids_limpios) > MAX_ARCHIVOS_LOTE_MIXTO:
+        raise ValidationError({'captura_ids': f'Máximo {MAX_ARCHIVOS_LOTE_MIXTO} capturas por descarte en lote.'})
+
+    resultados: List[Dict[str, Any]] = []
+    eliminados = 0
+    omitidos = 0
+    errores = 0
+    ids_eliminados: List[int] = []
+
+    for cid in ids_limpios:
+        try:
+            with transaction.atomic():
+                captura = (
+                    DocumentoCaptura.objects.select_for_update()
+                    .filter(pk=cid, empresa_id=empresa_id)
+                    .first()
+                )
+                if captura is None:
+                    errores += 1
+                    resultados.append({
+                        'captura_id': cid,
+                        'estado': 'ERROR',
+                        'detalle': 'Captura no encontrada en la empresa activa.',
+                    })
+                    continue
+
+                if captura.documento_id is not None:
+                    doc = (
+                        Documento.objects.select_for_update()
+                        .filter(pk=captura.documento_id, empresa_id=empresa_id)
+                        .first()
+                    )
+                    if doc is not None:
+                        if doc.estado != 'BORRADOR':
+                            omitidos += 1
+                            resultados.append({
+                                'captura_id': cid,
+                                'estado': 'OMITIDO',
+                                'detalle': f'Vinculada a comprobante en estado {doc.estado}; no se puede eliminar.',
+                            })
+                            continue
+                        try:
+                            eliminar_borrador_documento(
+                                doc,
+                                usuario_id=usuario.id,
+                                accion_auditoria='ELIMINAR_BORRADOR_DESDE_CAPTURA',
+                            )
+                        except ValidationError as exc:
+                            omitidos += 1
+                            resultados.append({
+                                'captura_id': cid,
+                                'estado': 'OMITIDO',
+                                'detalle': _texto_validacion(exc),
+                            })
+                            continue
+
+                ruta_previa = captura.ruta_archivo
+                captura.delete()
+                transaction.on_commit(
+                    lambda r=ruta_previa, emp=empresa_id: eliminar_archivo_captura_si_huerfano(r, emp)
+                )
+                eliminados += 1
+                ids_eliminados.append(cid)
+                resultados.append({
+                    'captura_id': cid,
+                    'estado': 'ELIMINADO',
+                    'detalle': 'Captura descartada.',
+                })
+        except Exception as exc:  # noqa: BLE001
+            logger.exception('Error inesperado descartando captura #%s', cid)
+            errores += 1
+            resultados.append({
+                'captura_id': cid,
+                'estado': 'ERROR',
+                'detalle': f'Error inesperado: {exc}',
+            })
+
+    if ids_eliminados:
+        registrar_auditoria(
+            empresa_id=empresa_id,
+            usuario_id=usuario.id,
+            accion='DESCARTAR_LOTE_CAPTURAS',
+            entidad='DOCUMENTO_CAPTURA',
+            registro_id=ids_eliminados[0],
+            valor_anterior=None,
+            valor_nuevo={'cantidad': len(ids_eliminados), 'captura_ids': ids_eliminados},
+        )
+
+    return {
+        'total_solicitados': len(ids_limpios),
+        'eliminados': eliminados,
+        'omitidos': omitidos,
+        'errores': errores,
         'resultados': resultados,
     }
 

@@ -27,6 +27,7 @@ from apps.documentos.serializers import (
     CapturaCampoCorregirSerializer,
     GenerarBorradorSerializer,
     CapturaAprobarConfirmarSerializer,
+    CapturaDescartarLoteSerializer,
 )
 from apps.documentos.services import (
     revisar_documento,
@@ -45,6 +46,7 @@ from apps.documentos.captura_services import (
     UMBRAL_OCR_ASINCRONO,
     aprobar_y_confirmar_lote_capturas,
     contar_archivos_ocr_en_lote,
+    descartar_lote_capturas,
     procesar_lote_capturas_mixto,
     procesar_subida_captura,
     procesar_lote_xml_captura,
@@ -62,7 +64,11 @@ from apps.documentos.importacion_previsualizaciones import (
     obtener_pagina_previsualizacion,
 )
 from apps.documentos.importacion_worker import (
-    encolar_anulacion_lote, encolar_confirmacion_importacion, encolar_lote_capturas, serializar_trabajo,
+    cancelar_trabajo_captura,
+    encolar_anulacion_lote,
+    encolar_confirmacion_importacion,
+    encolar_lote_capturas,
+    serializar_trabajo,
 )
 from apps.usuarios.permissions import EsAdminEmpresa, RequiereConfirmacionPassword, TieneEmpresaActiva
 
@@ -415,6 +421,41 @@ class CapturaTrabajoDetailView(APIView):
         if trabajo is None:
             return Response({'detail': 'Trabajo de captura no encontrado.'}, status=status.HTTP_404_NOT_FOUND)
         return Response(serializar_trabajo(trabajo))
+
+
+class CapturaTrabajoCancelarView(APIView):
+    """POST /api/documentos/capturas/trabajos/<id>/cancelar/ — cancela cooperativamente el lote OCR."""
+    permission_classes = [TieneEmpresaActiva]
+
+    def post(self, request, pk):
+        from apps.documentos.models import ImportacionTrabajo
+        try:
+            trabajo = cancelar_trabajo_captura(
+                trabajo_id=pk,
+                empresa_id=request.empresa_id,
+                usuario=request.user,
+            )
+        except ImportacionTrabajo.DoesNotExist:
+            return Response({'detail': 'Trabajo de captura no encontrado.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(serializar_trabajo(trabajo), status=status.HTTP_200_OK)
+
+
+class DocumentoCapturaDescartarLoteView(APIView):
+    """
+    POST /api/documentos/capturas/descartar-lote/
+    Descarta en lote capturas pendientes o vinculadas a borradores sin serie asignada.
+    """
+    permission_classes = [TieneEmpresaActiva]
+
+    def post(self, request):
+        serializer = CapturaDescartarLoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        res = descartar_lote_capturas(
+            captura_ids=serializer.validated_data['captura_ids'],
+            empresa_id=request.empresa_id,
+            usuario=request.user,
+        )
+        return Response(res, status=status.HTTP_200_OK)
 
 
 class DocumentoCapturaAprobarConfirmarView(APIView):

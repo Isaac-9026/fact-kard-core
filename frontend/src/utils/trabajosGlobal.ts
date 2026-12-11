@@ -1,6 +1,6 @@
 export const EVENTO_TRABAJOS_ACTUALIZADOS = 'factkard:trabajos-actualizados';
 
-export type EstadoTrabajoGlobal = 'EN_COLA' | 'PROCESANDO' | 'COMPLETADO' | 'ERROR';
+export type EstadoTrabajoGlobal = 'EN_COLA' | 'PROCESANDO' | 'COMPLETADO' | 'ERROR' | 'CANCELADO';
 
 export interface ProgresoTrabajoGlobal {
   actual: number;
@@ -52,7 +52,7 @@ export function etiquetaResumenTrabajos(activos: readonly ResumenTrabajoGlobal[]
 
 /**
  * Compara los trabajos que estaban activos en la encuesta anterior contra el listado actual
- * y devuelve aquellos que acaban de terminar (`COMPLETADO` o `ERROR`).
+ * y devuelve aquellos que acaban de terminar (`COMPLETADO`, `ERROR` o `CANCELADO`).
  */
 export function detectarTrabajosFinalizados<T extends ResumenTrabajoGlobal>(
   idsActivosPrevios: ReadonlySet<number>,
@@ -60,6 +60,8 @@ export function detectarTrabajosFinalizados<T extends ResumenTrabajoGlobal>(
 ): T[] {
   if (idsActivosPrevios.size === 0) return [];
   return actuales.filter(
-    (t) => idsActivosPrevios.has(t.id) && (t.estado === 'COMPLETADO' || t.estado === 'ERROR')
+    (t) =>
+      idsActivosPrevios.has(t.id) &&
+      (t.estado === 'COMPLETADO' || t.estado === 'ERROR' || t.estado === 'CANCELADO')
   );
 }
