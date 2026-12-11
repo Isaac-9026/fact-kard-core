@@ -7,8 +7,10 @@ Pruebas de integración para Fases 2 y 3 de Captura Masiva y Confirmación Direc
 """
 import io
 import json
+import tempfile
 import zipfile
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -148,31 +150,33 @@ class CapturaMasivaYConfirmacionKardexTests(Bloque2Fixture, TestCase):
             for i in range(4)
         ]
 
-        resp = self.client.post(
-            reverse('documento-captura-subir-lote'),
-            {'archivos': archivos},
-            format='multipart',
-            **self.headers,
-        )
-        self.assertEqual(resp.status_code, 202, resp.data)
-        self.assertEqual(resp.data['modo'], 'ASINCRONO')
-        trabajo_id = resp.data['trabajo_id']
+        with tempfile.TemporaryDirectory() as tmp:
+            with override_settings(IMPORTACION_STAGING_DIR=Path(tmp) / 'staging'):
+                resp = self.client.post(
+                    reverse('documento-captura-subir-lote'),
+                    {'archivos': archivos},
+                    format='multipart',
+                    **self.headers,
+                )
+                self.assertEqual(resp.status_code, 202, resp.data)
+                self.assertEqual(resp.data['modo'], 'ASINCRONO')
+                trabajo_id = resp.data['trabajo_id']
 
-        trabajo_hecho = procesar_siguiente_trabajo()
-        self.assertIsNotNone(trabajo_hecho)
-        self.assertEqual(trabajo_hecho.id, trabajo_id)
-        self.assertEqual(trabajo_hecho.estado, 'COMPLETADO')
-        self.assertEqual(trabajo_hecho.resumen_json['nuevos'], 4)
+                trabajo_hecho = procesar_siguiente_trabajo()
+                self.assertIsNotNone(trabajo_hecho)
+                self.assertEqual(trabajo_hecho.id, trabajo_id)
+                self.assertEqual(trabajo_hecho.estado, 'COMPLETADO')
+                self.assertEqual(trabajo_hecho.resumen_json['nuevos'], 4)
 
-        # Consulta de estado por la misma empresa
-        resp_det = self.client.get(reverse('documento-captura-trabajo-detail', args=[trabajo_id]), **self.headers)
-        self.assertEqual(resp_det.status_code, 200)
-        self.assertEqual(resp_det.data['estado'], 'COMPLETADO')
-        self.assertEqual(resp_det.data['progreso']['porcentaje'], 100)
+                # Consulta de estado por la misma empresa
+                resp_det = self.client.get(reverse('documento-captura-trabajo-detail', args=[trabajo_id]), **self.headers)
+                self.assertEqual(resp_det.status_code, 200)
+                self.assertEqual(resp_det.data['estado'], 'COMPLETADO')
+                self.assertEqual(resp_det.data['progreso']['porcentaje'], 100)
 
-        # Aislamiento multiempresa: otra empresa recibe 404
-        resp_otra = self.client.get(reverse('documento-captura-trabajo-detail', args=[trabajo_id]), **self.headers_otra)
-        self.assertEqual(resp_otra.status_code, 404)
+                # Aislamiento multiempresa: otra empresa recibe 404
+                resp_otra = self.client.get(reverse('documento-captura-trabajo-detail', args=[trabajo_id]), **self.headers_otra)
+                self.assertEqual(resp_otra.status_code, 404)
 
     def test_semaforo_y_aprobacion_directa_a_kardex_individual_y_lote(self):
         # Subir 2 XMLs del mismo proveedor sin homologar aún
