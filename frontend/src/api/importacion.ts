@@ -1,4 +1,5 @@
 import apiClient from './http';
+import { notificarCambioTrabajos } from '../utils/trabajosGlobal';
 
 export type EstadoComprobanteImportado = 'NUEVO' | 'COMPLETAR' | 'YA_EXISTE' | 'CONFLICTO' | 'ERROR';
 
@@ -135,7 +136,7 @@ export interface ResultadoImportacion {
 }
 
 export type EstadoTrabajoImportacion = 'EN_COLA' | 'PROCESANDO' | 'COMPLETADO' | 'ERROR';
-export type TipoTrabajoImportacion = 'CONFIRMAR' | 'ANULAR';
+export type TipoTrabajoImportacion = 'CONFIRMAR' | 'ANULAR' | 'CAPTURA_LOTE';
 
 export interface ProgresoTrabajoImportacion {
   trabajo_id: number;
@@ -241,8 +242,8 @@ export const descargarErroresPrevisualizacion = async (previsualizacionId: strin
 
 export const confirmarImportacion = async (
   archivos: File[], almacenId: number | null, proveedores: Record<string, string>,
-): Promise<TrabajoImportacion> =>
-  (await apiClient.post<TrabajoImportacion>(
+): Promise<TrabajoImportacion> => {
+  const data = (await apiClient.post<TrabajoImportacion>(
     `${BASE}/entradas-salidas/confirmar/`,
     formulario(archivos, {
       ...(almacenId ? { almacen: String(almacenId) } : {}),
@@ -250,6 +251,9 @@ export const confirmarImportacion = async (
     }),
     { ...MULTIPART, timeout: 120_000 },
   )).data;
+  notificarCambioTrabajos();
+  return data;
+};
 
 export const listarLotesImportacion = async (): Promise<LoteImportacion[]> =>
   (await apiClient.get<LoteImportacion[]>(`${BASE}/lotes/`)).data;
@@ -262,8 +266,11 @@ export interface ResultadoAnulacionLote {
   comprobantes_revertidos: string[];
 }
 
-export const anularLoteImportacion = async (id: number, motivo: string): Promise<TrabajoImportacion> =>
-  (await apiClient.post<TrabajoImportacion>(`${BASE}/lotes/${id}/anular/`, { motivo }, { timeout: 60_000 })).data;
+export const anularLoteImportacion = async (id: number, motivo: string): Promise<TrabajoImportacion> => {
+  const data = (await apiClient.post<TrabajoImportacion>(`${BASE}/lotes/${id}/anular/`, { motivo }, { timeout: 60_000 })).data;
+  notificarCambioTrabajos();
+  return data;
+};
 
 export const obtenerTrabajoImportacion = async (trabajoId: number): Promise<TrabajoImportacion> =>
   (await apiClient.get<TrabajoImportacion>(`${BASE}/trabajos/${trabajoId}/`)).data;

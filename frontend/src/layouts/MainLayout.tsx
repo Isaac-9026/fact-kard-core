@@ -40,6 +40,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Calculator,
+  Search,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
@@ -72,6 +73,9 @@ import {
 } from '../utils/identidadEmpresa'
 import { TransicionCambioEmpresa } from '../components/TransicionCambioEmpresa'
 import { ConfirmarPasswordDialog } from '../components/seguridad/ConfirmarPasswordDialog'
+import { CentroNotificacionesHeader } from '../components/layout/CentroNotificacionesHeader'
+import { IndicadorTrabajosHeader } from '../components/layout/IndicadorTrabajosHeader'
+import { PaletaComandos } from '../components/layout/PaletaComandos'
 import { useCierrePorInactividad } from '../hooks/useCierrePorInactividad'
 import { ETIQUETA_ROL, esSoloConsulta, type RolEmpresa } from '../utils/seguridad'
 
@@ -379,9 +383,21 @@ export const MainLayout: React.FC = () => {
 
   // Estado de Pantalla Completa (Full Screen API) sincronizado con eventos del navegador (F11 / Esc)
   const [esPantallaCompleta, setEsPantallaCompleta] = useState(false)
+  const [paletaAbierta, setPaletaAbierta] = useState(false)
 
   // Transición animada sutil al cambiar de empresa
   const estaCambiando = Boolean(empresaTransicion)
+
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (!estaCambiando) setPaletaAbierta((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [estaCambiando])
 
   const handleCambiarEmpresa = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const nuevoId = Number(e.target.value)
@@ -747,8 +763,26 @@ export const MainLayout: React.FC = () => {
             </nav>
           </div>
 
-          {/* Right: Workspace Switcher de Empresa + Pantalla Completa (F11) */}
-          <div className="flex min-w-0 shrink-0 items-center gap-2">
+          {/* Right: Trabajos en curso + Buscador rápido (Ctrl+K) + Avisos + Empresa + Pantalla Completa */}
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
+            <IndicadorTrabajosHeader />
+
+            <button
+              type="button"
+              onClick={() => setPaletaAbierta(true)}
+              title="Buscar módulo o cambiar de empresa (Ctrl+K)"
+              aria-label="Buscar módulo o cambiar de empresa"
+              className="flex h-8 items-center gap-2 rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-slate-100 hover:text-slate-900 px-2 sm:px-2.5 text-xs text-slate-500 shadow-2xs transition-colors duration-150 enabled:active:scale-[0.98] cursor-pointer shrink-0"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="hidden lg:inline">Ir a…</span>
+              <kbd className="hidden lg:inline-flex items-center rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] font-mono text-slate-400">
+                Ctrl K
+              </kbd>
+            </button>
+
+            <CentroNotificacionesHeader />
+
             {empresasDisponibles && empresasDisponibles.length > 0 && (
               <div className="flex items-center gap-2 rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-slate-100/80 px-2.5 py-1.5 shadow-2xs transition-colors duration-150 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-400">
                 <Building2 className="h-3.5 w-3.5 text-indigo-600 shrink-0" strokeWidth={1.75} />
@@ -757,7 +791,7 @@ export const MainLayout: React.FC = () => {
                   value={empresaTransicion?.id ?? empresaActiva?.id ?? ''}
                   disabled={estaCambiando}
                   onChange={handleCambiarEmpresa}
-                  className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer max-w-[180px] sm:max-w-[260px] md:max-w-[340px] lg:max-w-[420px] truncate disabled:opacity-75 disabled:cursor-wait"
+                  className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer max-w-[140px] sm:max-w-[220px] md:max-w-[280px] lg:max-w-[340px] truncate disabled:opacity-75 disabled:cursor-wait"
                 >
                   {empresasDisponibles.map((emp) => (
                     <option key={emp.id} value={emp.id}>
@@ -800,9 +834,23 @@ export const MainLayout: React.FC = () => {
         <ConfirmarPasswordDialog />
       </div>
 
+      {paletaAbierta && (
+        <PaletaComandos
+          onClose={() => setPaletaAbierta(false)}
+          onNavegar={(ruta) => navigate(ruta)}
+          onCambiarEmpresa={(id) => seleccionarEmpresa(id)}
+          esAdminGlobal={esAdminGlobal}
+          esAdminEmpresa={Boolean(esAdminGlobal || empresaActiva?.rol === 'ADMIN')}
+          soloConsulta={soloConsulta}
+          empresas={empresasDisponibles ?? []}
+          empresaActivaId={empresaActiva?.id ?? null}
+        />
+      )}
+
       {/* MODAL CAMBIAR CONTRASEÑA */}
       <Modal
         isOpen={modalClaveAbierto}
+        closeOnBackdrop={false}
         onClose={() => {
           if (!claveGuardando) {
             setModalClaveAbierto(false)
