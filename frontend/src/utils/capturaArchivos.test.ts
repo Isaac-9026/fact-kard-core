@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CAPTURA_MAX_BYTES, DESCRIPCION_TIPO_CAPTURA, PASOS_CAPTURA, acceptCaptura, formatosVisibles, pasoActualCaptura,
-  tipoSugerido, validarArchivoCaptura,
+  CAPTURA_MAX_BYTES, DESCRIPCION_TIPO_CAPTURA, PASOS_CAPTURA, acceptCaptura, acceptCapturaLoteMixto,
+  contarPorSemaforo, esTrabajoCapturaActivo, filtrarCapturasBandeja, formatearTamanoKB,
+  formatosVisibles, pasoActualCaptura, tipoSugerido, validarArchivoCaptura, validarArchivoLoteMixto,
 } from './capturaArchivos.ts';
 
 test('formatos visibles y accept iguales a los del backend (uploads.PERMITIDOS)', () => {
@@ -60,4 +61,38 @@ test('errores de captura/homologación en lista (DRF) se muestran completos y co
     ['Archivo: El contenido no corresponde a un archivo .pdf válido.']);
   assert.deepEqual(mensajesDeErrorApi(err({ ruc_cliente: 'El comprobante no corresponde a la empresa activa' }), 'x'),
     ['RUC cliente: El comprobante no corresponde a la empresa activa']);
+});
+
+test('lote mixto unificado: formatos, validación de archivos y tamaño sin float', () => {
+  assert.equal(acceptCapturaLoteMixto(), '.xml,.pdf,.jpg,.jpeg,.png,.tif,.tiff,.zip');
+  assert.equal(validarArchivoLoteMixto({ name: 'a.xml', size: 100 }), null);
+  assert.equal(validarArchivoLoteMixto({ name: 'b.pdf', size: 100 }), null);
+  assert.equal(validarArchivoLoteMixto({ name: 'c.png', size: 100 }), null);
+  assert.equal(validarArchivoLoteMixto({ name: 'd.zip', size: CAPTURA_MAX_BYTES * 2 }), null);
+  assert.match(validarArchivoLoteMixto({ name: 'mal.exe', size: 100 }) ?? '', /no es válido/);
+  assert.match(validarArchivoLoteMixto({ name: 'vacio.pdf', size: 0 }) ?? '', /vacío/);
+  assert.equal(formatearTamanoKB(512), '1 KB');
+  assert.equal(formatearTamanoKB(2048), '2 KB');
+  assert.equal(formatearTamanoKB(1572864), '1.5 MB');
+});
+
+test('semáforo de bandeja: conteos, filtrado y estado de trabajo activo', () => {
+  const lista = [
+    { id: 1, tipo: 'XML', estado_operativo: { semaforo: 'LISTO_PARA_CONFIRMAR' as const, resumen: { serie_numero: 'F001-1', contraparte_nombre: 'ACME SAC' } } },
+    { id: 2, tipo: 'PDF', estado_operativo: { semaforo: 'PENDIENTE_HOMOLOGACION' as const, resumen: { serie_numero: 'F002-9', contraparte_nombre: 'BETA SAC' } } },
+    { id: 3, tipo: 'IMAGEN', estado_operativo: { semaforo: 'REQUIERE_CORRECCION' as const, resumen: { serie_numero: 'B001-3', contraparte_nombre: 'GAMMA' } } },
+    { id: 4, tipo: 'XML', estado_operativo: { semaforo: 'CONFIRMADO' as const, resumen: { serie_numero: 'F001-2', contraparte_nombre: 'ACME SAC' } } },
+  ];
+  const conteos = contarPorSemaforo(lista);
+  assert.equal(conteos.TODOS, 4);
+  assert.equal(conteos.LISTO_PARA_CONFIRMAR, 1);
+  assert.equal(conteos.PENDIENTE_HOMOLOGACION, 1);
+  assert.equal(conteos.REQUIERE_CORRECCION, 1);
+  assert.equal(conteos.CONFIRMADO, 1);
+
+  assert.deepEqual(filtrarCapturasBandeja(lista, 'LISTO_PARA_CONFIRMAR', '').map((x) => x.id), [1]);
+  assert.deepEqual(filtrarCapturasBandeja(lista, 'TODOS', 'acme').map((x) => x.id), [1, 4]);
+  assert.equal(esTrabajoCapturaActivo({ estado: 'EN_COLA' }), true);
+  assert.equal(esTrabajoCapturaActivo({ estado: 'PROCESANDO' }), true);
+  assert.equal(esTrabajoCapturaActivo({ estado: 'COMPLETADO' }), false);
 });

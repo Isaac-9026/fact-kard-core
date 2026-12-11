@@ -748,8 +748,7 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
       setExitoGlobal(`Documento ${numeroComprobante(doc)} confirmado exitosamente en Kardex.`)
       await cargarDocumentos()
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { detail?: string } } }
-      setErrorGlobal(axiosErr.response?.data?.detail || 'No se pudo confirmar el comprobante.')
+      setErrorGlobal(mensajesDeErrorApi(err, 'No se pudo confirmar el comprobante.').join(' '))
     }
   }
 
@@ -1194,6 +1193,18 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
                               className="bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200/90 transition-all shadow-2xs"
                               title="Confirmar e Impactar Kardex"
                               onClick={() => handleConfirmar(doc)}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {!soloConsulta && doc.estado === 'BORRADOR' && doc.estado_revision !== 'REVISADO' && (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              disabled
+                              className="opacity-40 cursor-not-allowed text-slate-400"
+                              title="Marque el comprobante como REVISADO en la Mesa de Revisión antes de confirmar en Kardex"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
                             </Button>
