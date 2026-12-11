@@ -1,5 +1,6 @@
 import apiClient from './http';
 import type { Producto } from './inventario';
+import { notificarCambioTrabajos } from '../utils/trabajosGlobal';
 
 export interface CapturaCampo {
   id: number;
@@ -435,6 +436,9 @@ export const subirLoteCapturas = async (
   const response = await apiClient.post<RespuestaSubirLoteMixto>('/documentos/capturas/subir-lote/', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
+  if (response.data.modo === 'ASINCRONO') {
+    notificarCambioTrabajos();
+  }
   return response.data;
 };
 
