@@ -1,245 +1,200 @@
 # Fact-Kard Core
 
-Sistema ERP de Gestion Comercial, Control de Inventarios y Motor de Kardex Valorizado Multiempresa (Costo Promedio Ponderado - Formato 13.1 SUNAT).
+Sistema web interno de gestión de inventarios y **Kardex valorizado multiempresa** con el método del **Costo Promedio Ponderado** y el **Formato 13.1 SUNAT** (Registro de Inventario Permanente Valorizado).
 
-Fact-Kard Core es una plataforma integral de codigo abierto orientada a resolver las necesidades de trazabilidad de existencias, gestion de comprobantes comerciales y cumplimiento tributario-contable bajo normativa peruana (Resolucion de Superintendencia N° 234-2006/SUNAT y normas conexas).
+Fact-Kard Core se desarrolló para el estudio contable **ASESCON** como Proyecto de Innovación y Mejora (SENATI). Reemplaza la elaboración manual del Kardex en Excel. Permite registrar y capturar comprobantes, valorizar existencias, recalcular movimientos atrasados y cerrar períodos con trazabilidad completa, bajo la normativa peruana (Resolución de Superintendencia N.° 234-2006/SUNAT y normas conexas).
 
----
-
-## Principios de Diseno y Arquitectura
-
-1. **Aislamiento Multiempresa Estricto:** Toda entidad operativa, consulta (`QuerySet`), vista y serializer filtra obligatoriamente por `empresa_id`, garantizando segregacion total de datos entre empresas y sus anexos o establecimientos.
-2. **Precision Decimal Operativa (Cero Float):** Prohibido el uso de tipos de coma flotante (`float`) en calculos financieros, de inventario o factores de conversion. Toda la logica matematica utiliza `Decimal` con redondeo `ROUND_HALF_UP` (6 decimales operativos y 8 en base de datos).
-3. **Inmutabilidad Contable y Auditoria:** Las tablas `movimiento` (Kardex) y `auditoria` son de solo insercion (`INSERT`). Prohibidas las operaciones de actualizacion (`UPDATE`) o eliminacion (`DELETE`) directa sobre registros historicos.
-4. **Control Estricto de Concurrencia:** Toda operacion que altera inventario o saldos valorizados se ejecuta dentro de transacciones atomicas (`transaction.atomic()`) aplicando bloqueos pesimistas de fila (`select_for_update()`) sobre el registro de saldo actual (`saldo_cpp_actual`).
-5. **Fidelidad al Esquema SQL Fisico:** Compatibilidad e integridad total con el esquema relacional en PostgreSQL 16+, con restricciones de clave unica, verificacion (`CHECK`) e indices de cobertura para alta transaccionalidad.
+> **Alcance:** es un sistema **interno**. No emite comprobantes electrónicos a SUNAT; la facturación electrónica está en el repositorio `fact-kard`.
 
 ---
 
-## Modulos del Sistema
+## Funcionalidades principales
 
-### Gestion Multiempresa y Fiscal (`apps.empresas`)
-- Administracion de empresas matrices, anexos y establecimientos (codigo de domicilio fiscal SUNAT, ubigeo INEI, direccion).
-- Apertura, control y cierre formal de periodos contables mensuales.
-- Historico y configuracion de alicuotas de IGV (18%, 10%, etc.) aplicables a cada periodo.
-- Cierres de periodo con congelamiento de saldos finales de inventario y saldos comerciales.
-
-### Catalogos Oficiales y Maestros (`apps.catalogos`, `apps.inventario`)
-- **Tabla 5 SUNAT:** Tipos de existencia (Mercaderias, Materias Primas, Productos Terminados, Envases, etc.).
-- **Tabla 6 SUNAT:** Unidades de medida oficiales (NIU, KGM, LTR, etc.) con soporte para unidades base y compuestas mediante factores de conversion exactos.
-- **Tabla 10 SUNAT:** Tipos de comprobante de pago (Factura, Boleta de Venta, Nota de Credito, Nota de Debito, Guia de Remision).
-- **Tabla 12 SUNAT:** Tipos de operacion tributaria (Venta, Compra, Saldo Inicial, Devolucion, Consignacion, Muestras, Transferencias).
-- **Tipo de Cambio SBS:** Registro y consulta diaria de cotizaciones oficiales de compra y venta interbancaria (PEN, USD, EUR).
-- **Terceros:** Clientes y proveedores con validacion algoritmica estricta de digito verificador para RUC (modulo 11) y formato DNI.
-
-### Comprobantes Comerciales (`apps.documentos`)
-- Ciclo de vida completo para comprobantes de compra y venta: Borrador -> En Revision -> Confirmado -> Anulado.
-- Desglose y clasificacion tributaria de lineas segun afectacion de IGV (Gravado oneroso, Exonerado, Inafecto, Gratuito con catalogo 07).
-- Notas de Credito y Notas de Debito con vinculacion al comprobante de origen, aplicacion del catalogo oficial de motivos (catalogo 09 y 10 SUNAT) y ajuste financiero y fisico.
-- Generacion automatica de correlativos por serie autorizada (F001, B001, etc.).
-
-### Finanzas y Cuentas por Cobrar / Pagar (`apps.documentos`)
-- Modulo financiero de cuentas comerciales por cobrar (ventas) y cuentas por pagar (compras).
-- Control de saldos remanentes, fechas de vencimiento y amortizaciones parciales o totales.
-- Trazabilidad de pagos y cancelaciones con auditoria de usuario y fecha.
-
-### Motor de Kardex Valorizado CPP (`apps.kardex`, `apps.reportes`)
-- Metodo de valuacion: Costo Promedio Ponderado continuo.
-- Entradas: Adquisicion valorizada que actualiza el costo unitario promedio ponderado.
-- Salidas: Consumos y ventas valorizadas estrictamente al costo promedio ponderado vigente al momento de la operacion.
-- Deteccion preventiva y bloqueo de stock negativo en cualquier almacen.
-- Mecanismo de recalculo cronologico en cadena: ante la confirmacion de extornos, anulaciones o movimientos retroactivos, el motor recalcula de forma determinista todos los saldos y costos posteriores dentro de una misma transaccion.
-- Reporte oficial del Formato 13.1 SUNAT: "Registro de Inventario Permanente Valorizado - Detalle del Inventario Valorizado".
-
-### Seguridad y Auditoria (`apps.usuarios`, `apps.auditoria`)
-- Autenticacion robusta mediante tokens criptograficos con identificador unico (`jti`) revocables en servidor.
-- Control de acceso basado en roles por empresa (Administrador Global, Administrador de Empresa, Operador, Consultor).
-- Registro exhaustivo e inmutable de eventos de auditoria: direccion IP, usuario, accion, entidad, valor anterior y valor nuevo en formato JSONB.
+| Módulo | Qué hace |
+|---|---|
+| **Multiempresa** | Varias empresas clientes con datos aislados; cada usuario solo ve las empresas que tiene asignadas. |
+| **Períodos y cierres** | Apertura y cierre mensual con sello **SHA-256**; reapertura con motivo y contraseña, que marca como *desactualizados* los meses posteriores ya cerrados. |
+| **Comprobantes** | Compras, ventas, notas de crédito y débito, con su ciclo Borrador → Confirmado → Anulado (la anulación se hace con extorno). |
+| **Captura masiva** | Subida en lote de XML UBL 2.1, PDF, imágenes y ZIP (hasta 100 archivos). Semáforo por comprobante (listo, pendiente de homologación, requiere corrección), confirmación directa a Kardex, cancelación de lotes de IA y descarte masivo. |
+| **OCR con IA (opcional)** | Lectura de PDF e imágenes con Gemini; cada campo trae su nivel de confianza y pasa por validaciones (RUC módulo 11, cuadre de totales, período, duplicados). El XML se lee sin IA. |
+| **Homologación** | Equivalencias entre el código y la unidad del proveedor y el producto interno, con factor de conversión. |
+| **Importación desde Excel** | Productos, saldos iniciales y Kardex histórico (hasta 50,000 filas por archivo), procesados en segundo plano. |
+| **Motor del Kardex (CPP)** | Promedio ponderado permanente, 8 decimales en valores y 6 en el CPP (`ROUND_HALF_UP`), recálculo cronológico automático ante documentos atrasados y ajuste automático de residuos dentro de la tolerancia configurada. |
+| **Reportes** | Kardex valorizado paginado, Formato 13.1 en Excel, stock actual y costo de ventas mensual y anual. |
+| **Finanzas** | Cuentas por cobrar y por pagar, pagos parciales y vencimientos. Las ventas importadas sin precio se marcan como «Importe pendiente de determinar». |
+| **Consulta RUC** | Búsqueda en una copia local del **padrón reducido de SUNAT** (sin enviar datos a terceros). |
+| **Seguridad y auditoría** | Token revocable con vigencia de 8 horas, bloqueo por intentos fallidos, roles por empresa y auditoría inmutable (usuario, IP, acción, valor anterior y nuevo). |
+| **Respaldos** | Comando para crear, verificar (con SHA-256), retener y restaurar copias de la base de datos. |
 
 ---
 
-## Arquitectura del Flujo Operativo
+## Principios de diseño
+
+1. **Aislamiento multiempresa:** cada petición indica la empresa activa (`X-Empresa-Id`), y las consultas, exportaciones y tareas en segundo plano filtran por `empresa_id`.
+2. **Cero `float`:** todos los cálculos usan `Decimal` con `ROUND_HALF_UP`.
+3. **Inmutabilidad:** `movimiento` y `auditoria` son de solo inserción (disparadores en PostgreSQL impiden `UPDATE` y `DELETE`). Anular un documento registra un extorno.
+4. **Transacciones atómicas:** confirmar, anular o recalcular se hace en una sola transacción, con bloqueo de filas (`select_for_update`) en el orden documento → período → saldo del producto.
+5. **Trazabilidad de recálculos:** cada recálculo guarda el CPP, el valor y el saldo anterior y nuevo en `recalculo_detalle`.
+
+---
+
+## Flujo de confirmación de un documento
 
 ```
-[ Comprobante Comercial ]
-           |
-           v
-[ Validacion de Reglas de Negocio e IGV ]
-           |
-           v
-[ Transaccion Atomica (transaction.atomic) ]
-           |
-           +--> Bloqueo pesimista de fila: select_for_update() sobre SaldoCPP
-           |
-           +--> Determinacion de Costo Promedio Ponderado (CPP)
-           |
-           +--> Insercion inmutable en tabla 'movimiento'
-           |
-           +--> Actualizacion de 'saldo_cpp_actual'
-           |
-           +--> Insercion inmutable en tabla 'auditoria'
-           |
-           v
-[ Kardex Valorizado Formato 13.1 SUNAT ]
+[ Comprobante (manual, Excel, XML u OCR) ]
+                 │
+                 ▼
+[ Validaciones: período abierto, duplicados, IGV, homologación ]
+                 │
+                 ▼
+[ transaction.atomic ]
+   ├── Bloqueo: documento → período → saldo y stock del producto
+   ├── Cálculo del CPP e inserción en 'movimiento' (solo inserción)
+   ├── Valorización del movimiento
+   ├── Recálculo de los movimientos posteriores (si el documento es atrasado)
+   └── Registro en 'auditoria'
+                 │
+                 ▼
+[ Kardex valorizado y Formato 13.1 ]
 ```
 
 ---
 
-## Estructura del Proyecto
+## Estructura del proyecto
 
 ```
 fact-kard-core/
 ├── backend/
 │   ├── apps/
-│   │   ├── auditoria/          # Registro inmutable de eventos
-│   │   ├── catalogos/          # Catalogos oficiales SUNAT y tipo de cambio SBS
-│   │   ├── consulta_ruc/       # Consulta y validacion de padron RUC
-│   │   ├── documentos/         # Comprobantes, finanzas y cuentas por cobrar/pagar
-│   │   ├── empresas/           # Multiempresa, establecimientos y periodos
-│   │   ├── inventario/         # Productos, almacenes y terceros
-│   │   ├── kardex/             # Motor de valuacion CPP y movimientos
-│   │   ├── reportes/           # Generador de Formato 13.1 SUNAT
-│   │   └── usuarios/           # Autenticacion, permisos y asignaciones
-│   ├── config/                 # Configuracion Django, URLs, seguridad y logging
+│   │   ├── auditoria/      # Registro inmutable de eventos
+│   │   ├── catalogos/      # Catálogos SUNAT (tablas 5, 6, 10 y 12) y tipo de cambio
+│   │   ├── consulta_ruc/   # Padrón reducido SUNAT local
+│   │   ├── documentos/     # Comprobantes, captura masiva, OCR, importación Excel y finanzas
+│   │   ├── empresas/       # Multiempresa, establecimientos, períodos y cierres
+│   │   ├── inventario/     # Productos, unidades, almacenes, terceros y homologación
+│   │   ├── kardex/         # Motor CPP, movimientos, recálculos e incidencias
+│   │   ├── reportes/       # Kardex, Formato 13.1, stock y costo de ventas
+│   │   ├── respaldo/       # Copias de seguridad y restauración
+│   │   └── usuarios/       # Autenticación, roles y asignaciones
+│   ├── config/             # Configuración de Django
 │   ├── manage.py
 │   └── requirements.txt
-├── docs/
-│   ├── FACT_KARD_BD_COMPLETA_SQL.md    # Esquema fisico oficial PostgreSQL
-│   ├── INDICES_BLOQUE7.md              # Indices de rendimiento y cobertura
-│   └── PRECISION_DECIMAL_BLOQUE9.md    # Reglas de precision y redondeo
-├── frontend/
-│   ├── src/
-│   │   ├── api/                # Clientes Axios tipados
-│   │   ├── components/         # Componentes UI reutilizables
-│   │   ├── context/            # Estado global de autenticacion y empresa
-│   │   ├── layouts/            # Diseno principal y barra lateral
-│   │   ├── pages/              # Vistas principales del sistema
-│   │   └── utils/              # Logica pura y validaciones
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── vite.config.ts
+├── deploy/docker/          # Despliegue en el VPS (Nginx, Gunicorn, PostgreSQL, Redis)
+├── docs/                   # Esquema SQL, índices, precisión decimal y despliegue
+├── frontend/               # React 19 + TypeScript + Vite
+├── docker-compose.yml      # Entorno de desarrollo local
 └── README.md
 ```
 
 ---
 
-## Requisitos de Infraestructura
+## Requisitos
 
-- **Lenguaje Backend:** Python 3.12 o superior.
-- **Base de Datos:** PostgreSQL 16 o superior.
-- **Entorno Frontend:** Node.js 22 LTS o superior (npm 10+).
-- **Sistema Operativo:** Compatible con distribuciones Linux (Ubuntu 22.04 / 24.04 LTS, Debian 12), Windows Server y macOS.
+- **Backend:** Python 3.12 o superior (la imagen Docker usa 3.13) y Django 6.
+- **Base de datos:** PostgreSQL 16 o superior.
+- **Frontend:** Node.js 22 LTS o superior.
+- **Opcional:** clave de Gemini (`GEMINI_API_KEY`) para el OCR y el padrón reducido de SUNAT para la consulta RUC.
 
 ---
 
-## Guia de Instalacion y Despliegue Local
-
-### 1. Clonar el repositorio
+## Instalación rápida con Docker (recomendada)
 
 ```bash
 git clone https://github.com/Isaac-9026/fact-kard-core.git
 cd fact-kard-core
-```
-
-### 2. Configuracion del Backend
-
-1. Crear y activar el entorno virtual de Python:
-   ```bash
-   cd backend
-   python -m venv .venv
-
-   # En Linux / macOS:
-   source .venv/bin/activate
-
-   # En Windows:
-   .venv\Scripts\activate
-   ```
-
-2. Instalar dependencias:
-   ```bash
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
-
-3. Configurar variables de entorno:
-   ```bash
-   cp .env.example .env
-   ```
-   Editar `backend/.env` con los parametros de conexion a la base de datos PostgreSQL (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`).
-
-4. Ejecutar migraciones e inicializar catalogos:
-   ```bash
-   python manage.py migrate
-   python manage.py seed_catalogos_sunat
-   ```
-
-5. Iniciar el servidor de desarrollo:
-   ```bash
-   python manage.py runserver 8000
-   ```
-
-### 3. Configuracion del Frontend
-
-1. Instalar modulos de Node.js:
-   ```bash
-   cd ../frontend
-   npm install
-   ```
-
-2. Ejecutar el servidor de desarrollo:
-   ```bash
-   npm run dev
-   ```
-   La aplicacion web estara disponible en `http://localhost:5173`.
-
-### 4. Alternativa: todo con Docker (desarrollo)
-
-Levanta PostgreSQL, el backend (runserver) y el frontend (Vite) sin instalar Python ni Node:
-
-```bash
-cp .env.example .env        # en Windows: copy .env.example .env  → completar DEV_DB_PASSWORD y DEMO_PASSWORD
+cp .env.example .env        # en Windows: copy .env.example .env
+# completar DEV_DB_PASSWORD y DEMO_PASSWORD (mínimo 12 caracteres)
 docker compose up -d --build
 ```
 
-- Frontend: `http://localhost:5173`; API: `http://localhost:8000/api`.
-- Con `FK_DEMO=1` se crea la empresa demo y el usuario `DEMO_USERNAME` con la contrasena `DEMO_PASSWORD`.
-- Es **solo para desarrollo**. Para el servidor (VPS) se usa `deploy/docker/`: ver `docs/DESPLIEGUE_DOCKER.md`.
+- Frontend: `http://localhost:5173`
+- API: `http://localhost:8000/api`
+- Con `FK_DEMO=1` se crea la empresa demo y el usuario `DEMO_USERNAME`.
+- Las migraciones se aplican solas al arrancar el backend.
+- Este entorno es **solo para desarrollo**. Para el servidor se usa `deploy/docker/` (ver `docs/DESPLIEGUE_DOCKER.md`).
+
+### Activar la consulta RUC (opcional)
+
+1. Descargar el ZIP del padrón reducido desde la página de SUNAT.
+2. Copiarlo al contenedor e importarlo:
+   ```bash
+   docker compose cp padron_reducido_ruc.zip backend:/tmp/padron_reducido_ruc.zip
+   docker compose exec backend python manage.py importar_padron_ruc /tmp/padron_reducido_ruc.zip
+   ```
+3. Crear un `docker-compose.override.yml` local con `CONSULTA_RUC_PROVEEDOR: padron_reducido` en el servicio `backend` y ejecutar `docker compose up -d backend`.
+4. Verificar con `docker compose exec backend python manage.py estado_padron_ruc`.
 
 ---
 
-## Documentacion de la API (OpenAPI / Swagger)
+## Instalación manual (sin Docker)
 
-Con el servidor backend en ejecucion, la documentacion interactiva de endpoints y esquemas esta disponible en:
+### Backend
+
+```bash
+cd backend
+python -m venv .venv
+# Linux / macOS: source .venv/bin/activate
+# Windows:       .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env        # completar DB_NAME, DB_USER, DB_PASSWORD, DB_HOST y DB_PORT
+python manage.py migrate
+python manage.py seed_catalogos_sunat
+python manage.py runserver 8000
+```
+
+### Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+---
+
+## Comandos útiles
+
+| Comando | Para qué sirve |
+|---|---|
+| `python manage.py seed_catalogos_sunat` | Carga los catálogos oficiales de SUNAT. |
+| `python manage.py procesar_trabajos_importacion` | Procesa importaciones y lotes de captura en segundo plano. |
+| `python manage.py importar_padron_ruc <zip>` | Importa el padrón reducido de SUNAT. |
+| `python manage.py estado_padron_ruc` | Muestra el padrón activo y su cantidad de registros. |
+| `python manage.py respaldo crear` | Crea una copia de seguridad (`verificar`, `retener` y `restaurar` también están disponibles). |
+| `python manage.py marcar_precio_venta_importado` | Marca las ventas importadas sin precio de venta (simula por defecto; aplica con `--aplicar`). |
+
+---
+
+## Documentación de la API
+
+Con el backend en ejecución:
 
 - **Swagger UI:** `http://localhost:8000/api/docs/`
 - **Esquema OpenAPI 3.0:** `http://localhost:8000/api/schema/`
 
 ---
 
-## Suite de Pruebas Automatizadas
+## Pruebas automatizadas
 
-El proyecto cuenta con una cobertura integral de pruebas unitarias y de integracion:
+```bash
+# Backend (Django, sobre PostgreSQL)
+cd backend
+python manage.py test --parallel 2
 
-- **Pruebas del Backend (Django Test Suite):**
-  ```bash
-  cd backend
-  python manage.py test
-  ```
+# Frontend
+cd frontend
+npm test
+npm run lint
+npm run build
+```
 
-- **Pruebas del Frontend (Node.js Test Runner):**
-  ```bash
-  cd frontend
-  npm test
-  ```
-
-- **Compilacion y Validacion de Tipos (TypeScript / Vite):**
-  ```bash
-  cd frontend
-  npm run build
-  ```
+La integración continua (GitHub Actions) ejecuta las pruebas del backend y del frontend en cada push y pull request hacia `main` y `develop`. A diciembre de 2026, el proyecto cuenta con más de 1,100 pruebas en el backend y más de 250 en el frontend.
 
 ---
 
-## Licencia
+## Autores
 
-Este proyecto se distribuye bajo la licencia **MIT**. Consulte el archivo `LICENSE` para mas detalles.
+- **Paucar Chuquispuma, Isai Isaac**
+- **Romero de la Cruz, Cristhian**
+
+Proyecto de Innovación y Mejora — Carrera de Ingeniería de Software con Inteligencia Artificial, SENATI (CFP Chincha), 2026.
