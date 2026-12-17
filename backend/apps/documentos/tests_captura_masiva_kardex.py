@@ -459,3 +459,57 @@ class CapturaMasivaYConfirmacionKardexTests(Bloque2Fixture, TestCase):
             HTTP_X_EMPRESA_ID=str(self.empresa.id),
         )
         self.assertEqual(resp_lector.status_code, 403)
+
+    def test_xml_ubl_prioriza_valor_unitario_sin_igv_sobre_pricing_reference(self):
+        from apps.documentos.captura_services import parsear_xml_ubl
+
+        xml_con_ambos = b"""<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+         xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+         xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:ID>F001-00000101</cbc:ID>
+  <cbc:IssueDate>2026-11-02</cbc:IssueDate>
+  <cbc:InvoiceTypeCode>01</cbc:InvoiceTypeCode>
+  <cbc:DocumentCurrencyCode>PEN</cbc:DocumentCurrencyCode>
+  <cac:AccountingSupplierParty><cac:Party>
+    <cac:PartyIdentification><cbc:ID>20512345671</cbc:ID></cac:PartyIdentification>
+    <cac:PartyLegalEntity><cbc:RegistrationName>PROVEEDOR SAC</cbc:RegistrationName></cac:PartyLegalEntity>
+  </cac:Party></cac:AccountingSupplierParty>
+  <cac:AccountingCustomerParty><cac:Party>
+    <cac:PartyIdentification><cbc:ID>20601234565</cbc:ID></cac:PartyIdentification>
+    <cac:PartyLegalEntity><cbc:RegistrationName>CLIENTE SAC</cbc:RegistrationName></cac:PartyLegalEntity>
+  </cac:Party></cac:AccountingCustomerParty>
+  <cac:TaxTotal><cbc:TaxAmount currencyID="PEN">129.60</cbc:TaxAmount></cac:TaxTotal>
+  <cac:LegalMonetaryTotal>
+    <cbc:LineExtensionAmount currencyID="PEN">720.00</cbc:LineExtensionAmount>
+    <cbc:PayableAmount currencyID="PEN">849.60</cbc:PayableAmount>
+  </cac:LegalMonetaryTotal>
+  <cac:InvoiceLine>
+    <cbc:ID>1</cbc:ID>
+    <cbc:InvoicedQuantity unitCode="BX">5</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="PEN">720.00</cbc:LineExtensionAmount>
+    <cac:PricingReference>
+      <cac:AlternativeConditionPrice>
+        <cbc:PriceAmount currencyID="PEN">169.92</cbc:PriceAmount>
+        <cbc:PriceTypeCode>01</cbc:PriceTypeCode>
+      </cac:AlternativeConditionPrice>
+    </cac:PricingReference>
+    <cac:Item>
+      <cbc:Description>ACEITE VEGETAL CAJA X 12 UND</cbc:Description>
+      <cac:SellersItemIdentification><cbc:ID>ACE-CAJA12</cbc:ID></cac:SellersItemIdentification>
+    </cac:Item>
+    <cac:Price>
+      <cbc:PriceAmount currencyID="PEN">144.00</cbc:PriceAmount>
+    </cac:Price>
+  </cac:InvoiceLine>
+</Invoice>"""
+        parsed = parsear_xml_ubl(xml_con_ambos)
+        self.assertEqual(parsed['detalles'][0]['precio_unitario'], Decimal('144.00000000'))
+        self.assertEqual(parsed['detalles'][0]['valor_total'], Decimal('720.00000000'))
+
+        xml_solo_ref = xml_con_ambos.replace(
+            b'<cac:Price>\n      <cbc:PriceAmount currencyID="PEN">144.00</cbc:PriceAmount>\n    </cac:Price>',
+            b'',
+        )
+        parsed_ref = parsear_xml_ubl(xml_solo_ref)
+        self.assertEqual(parsed_ref['detalles'][0]['precio_unitario'], Decimal('169.92000000'))

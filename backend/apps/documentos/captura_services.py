@@ -206,8 +206,11 @@ def parsear_xml_ubl(content: bytes) -> Dict[str, Any]:
             codigo_externo = sellers_id or _find_text(item, 'ID') or ''
             descripcion = _find_text(item, 'Description') or ''
 
-        # Precio unitario
-        price = _find_text(line, 'PriceAmount')
+        # Valor unitario (sin IGV): leer primero <cac:Price><cbc:PriceAmount> antes del
+        # fallback <cac:PricingReference>, ya que en UBL 2.1 PricingReference aparece primero
+        # en el XML y contiene el precio unitario CON IGV.
+        price_el = line.find('Price')
+        price = _find_text(price_el, 'PriceAmount') if price_el is not None else None
         if not price:
             alt_price = line.find('.//PricingReference')
             if alt_price is not None:
