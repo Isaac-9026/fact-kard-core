@@ -20,9 +20,9 @@ Fact-Kard Core es una plataforma integral de codigo abierto orientada a resolver
 
 ### Gestion Multiempresa y Fiscal (`apps.empresas`)
 - Administracion de empresas matrices, anexos y establecimientos (codigo de domicilio fiscal SUNAT, ubigeo INEI, direccion).
-- Apertura, control y cierre formal de periodos contables mensuales.
+- Apertura individual o anual de periodos contables mensuales (`Abrir anio`), cierre formal con sello criptografico **SHA-256**, cierre secuencial en lote (`Cerrar hasta`) y reapertura controlada con motivo y verificacion de credenciales.
 - Historico y configuracion de alicuotas de IGV (18%, 10%, etc.) aplicables a cada periodo.
-- Cierres de periodo con congelamiento de saldos finales de inventario y saldos comerciales.
+- Cierres de periodo con congelamiento de saldos finales de inventario, sustentos documentarios PDF con SHA-256 y deteccion de periodos desactualizados.
 
 ### Catalogos Oficiales y Maestros (`apps.catalogos`, `apps.inventario`)
 - **Tabla 5 SUNAT:** Tipos de existencia (Mercaderias, Materias Primas, Productos Terminados, Envases, etc.).
@@ -32,29 +32,33 @@ Fact-Kard Core es una plataforma integral de codigo abierto orientada a resolver
 - **Tipo de Cambio SBS:** Registro y consulta diaria de cotizaciones oficiales de compra y venta interbancaria (PEN, USD, EUR).
 - **Terceros:** Clientes y proveedores con validacion algoritmica estricta de digito verificador para RUC (modulo 11) y formato DNI.
 
-### Comprobantes Comerciales (`apps.documentos`)
-- Ciclo de vida completo para comprobantes de compra y venta: Borrador -> En Revision -> Confirmado -> Anulado.
+### Comprobantes Comerciales, Captura Masiva e Importacion Excel (`apps.documentos`)
+- Ciclo de vida completo para comprobantes de compra y venta: Borrador -> En Revision -> Confirmado -> Anulado (mediante extorno inmutable).
 - Desglose y clasificacion tributaria de lineas segun afectacion de IGV (Gravado oneroso, Exonerado, Inafecto, Gratuito con catalogo 07).
 - Notas de Credito y Notas de Debito con vinculacion al comprobante de origen, aplicacion del catalogo oficial de motivos (catalogo 09 y 10 SUNAT) y ajuste financiero y fisico.
 - Generacion automatica de correlativos por serie autorizada (F001, B001, etc.).
+- **Captura masiva y homologacion:** carga en lote de archivos XML UBL 2.1, PDF, imagenes y paquetes ZIP; extraccion asistida por OCR multimodal; semaforo operativo (listo, pendiente de homologacion, requiere correccion); visor lado a lado; homologacion persistente por proveedor; cancelacion de lotes en curso; descarte masivo y confirmacion directa al Kardex.
+- **Importacion masiva por Excel:** alta rapida de productos, saldos iniciales (Operacion 16) e importacion asincrona de historicos de entradas/salidas procesados en segundo plano con worker dedicado y Redis, previsualizacion paginada, exportacion completa de errores (`.xlsx`), conciliacion de diferencias y anulacion atomica de lotes.
 
 ### Finanzas y Cuentas por Cobrar / Pagar (`apps.documentos`)
 - Modulo financiero de cuentas comerciales por cobrar (ventas) y cuentas por pagar (compras).
 - Control de saldos remanentes, fechas de vencimiento y amortizaciones parciales o totales.
 - Trazabilidad de pagos y cancelaciones con auditoria de usuario y fecha.
 
-### Motor de Kardex Valorizado CPP (`apps.kardex`, `apps.reportes`)
+### Motor de Kardex Valorizado CPP y Reportes (`apps.kardex`, `apps.reportes`)
 - Metodo de valuacion: Costo Promedio Ponderado continuo.
 - Entradas: Adquisicion valorizada que actualiza el costo unitario promedio ponderado.
 - Salidas: Consumos y ventas valorizadas estrictamente al costo promedio ponderado vigente al momento de la operacion.
+- Operaciones internas (mermas, desmedros, ajustes, transferencias entre almacenes) con trazabilidad y sustento documentario PDF con SHA-256.
 - Deteccion preventiva y bloqueo de stock negativo en cualquier almacen.
 - Mecanismo de recalculo cronologico en cadena: ante la confirmacion de extornos, anulaciones o movimientos retroactivos, el motor recalcula de forma determinista todos los saldos y costos posteriores dentro de una misma transaccion.
-- Reporte oficial del Formato 13.1 SUNAT: "Registro de Inventario Permanente Valorizado - Detalle del Inventario Valorizado".
+- Reporte oficial del **Formato 13.1 SUNAT** ("Registro de Inventario Permanente Valorizado - Detalle del Inventario Valorizado") exportable a Excel y reporte de **Costo de Ventas** mensual y anual.
 
-### Seguridad y Auditoria (`apps.usuarios`, `apps.auditoria`)
-- Autenticacion robusta mediante tokens criptograficos con identificador unico (`jti`) revocables en servidor.
+### Seguridad, Auditoria y Experiencia de Usuario (`apps.usuarios`, `apps.auditoria`, `frontend/`)
+- Autenticacion robusta mediante tokens criptograficos con identificador unico (`jti`) revocables en servidor y cierre automatico por inactividad.
 - Control de acceso basado en roles por empresa (Administrador Global, Administrador de Empresa, Operador, Consultor).
 - Registro exhaustivo e inmutable de eventos de auditoria: direccion IP, usuario, accion, entidad, valor anterior y valor nuevo en formato JSONB.
+- Interfaz React + TypeScript con buscador rapido (`Ctrl+K`), centro de notificaciones, indicador global de trabajos en segundo plano, estados de carga y proteccion de modales.
 
 ---
 
@@ -125,8 +129,9 @@ fact-kard-core/
 
 ## Requisitos de Infraestructura
 
-- **Lenguaje Backend:** Python 3.12 o superior.
+- **Lenguaje Backend:** Python 3.12 o superior (recomendado Python 3.13).
 - **Base de Datos:** PostgreSQL 16 o superior.
+- **Cache y Progreso Asincrono:** Redis 7 (usado en despliegue con worker de importaciones y throttling).
 - **Entorno Frontend:** Node.js 22 LTS o superior (npm 10+).
 - **Sistema Operativo:** Compatible con distribuciones Linux (Ubuntu 22.04 / 24.04 LTS, Debian 12), Windows Server y macOS.
 
