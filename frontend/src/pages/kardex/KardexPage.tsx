@@ -44,6 +44,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Select } from '../../components/ui/select';
+import { SelectorProducto } from '../../components/dashboard/SelectorProducto';
 import { TableSkeleton } from '../../components/ui/skeleton';
 import { EmptyState } from '../../components/ui/empty-state';
 import { Label } from '../../components/ui/label';
@@ -237,20 +238,16 @@ export const KardexPage: React.FC = () => {
                   </span>
                 )}
               </div>
-              <Select
+              <SelectorProducto
                 id="kardex-producto"
-                name="producto_id"
-                value={productoId}
-                onChange={(e) => setProductoId(e.target.value)}
-                className="h-9 text-sm w-full"
-              >
-                <option value="">Todos los productos</option>
-                {productos.map((prod) => (
-                  <option key={prod.id} value={prod.id}>
-                    {prod.codigo_interno} — {prod.descripcion}
-                  </option>
-                ))}
-              </Select>
+                productos={productos}
+                valor={productoId ? Number(productoId) : null}
+                onCambio={(id) => setProductoId(id ? String(id) : '')}
+                fullWidth
+                mostrarPrefijo={false}
+                etiquetaTodos="Todos los productos"
+                testId="kardex-filtro-producto"
+              />
             </div>
 
             {/* Período Contable */}

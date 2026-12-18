@@ -217,20 +217,41 @@ export const DashboardPage: React.FC = () => {
           <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {pasos.map((paso, i) => {
               const bloquea = paso.clave === 'incidencias' && bloqueanCierre.length > 0;
+              const rutasPaso: Record<string, string> = {
+                periodo: '/periodos',
+                kardex: '/kardex',
+                incidencias: '/incidencias',
+                cierre: '/cierres',
+              };
+              const destino = rutasPaso[paso.clave] ?? '/cierres';
               return (
-                <li key={paso.clave} className={`flex items-start gap-2.5 rounded-lg border p-3 ${
-                  bloquea ? 'border-rose-200 bg-rose-50/60' : paso.listo ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-white'}`}>
-                  {paso.listo ? (
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  ) : bloquea ? (
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                  ) : (
-                    <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-300 text-[9px] font-bold text-slate-500">{i + 1}</span>
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900">{paso.titulo}</p>
-                    <p className={`truncate text-[11px] ${bloquea ? 'text-rose-700' : 'text-slate-500'}`}>{cargando ? '...' : paso.detalle}</p>
-                  </div>
+                <li key={paso.clave}>
+                  <button
+                    type="button"
+                    onClick={() => navigate(destino)}
+                    className={`group flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                      bloquea
+                        ? 'border-rose-200 bg-rose-50/60 hover:border-rose-300 hover:bg-rose-50'
+                        : paso.listo
+                        ? 'border-emerald-200 bg-emerald-50/40 hover:border-emerald-300 hover:bg-emerald-50/80'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/80'
+                    }`}
+                  >
+                    {paso.listo ? (
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    ) : bloquea ? (
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                    ) : (
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-300 text-[9px] font-bold text-slate-500">{i + 1}</span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <p className="text-xs font-semibold text-slate-900">{paso.titulo}</p>
+                        <ArrowRight className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                      </div>
+                      <p className={`truncate text-[11px] ${bloquea ? 'text-rose-700' : 'text-slate-500'}`}>{cargando ? '...' : paso.detalle}</p>
+                    </div>
+                  </button>
                 </li>
               );
             })}

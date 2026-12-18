@@ -36,6 +36,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Select } from '../../components/ui/select';
+import { SelectorProducto } from '../../components/dashboard/SelectorProducto';
 import { Label } from '../../components/ui/label';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { filaSaldoFinal, filaSaldoInicial } from '../../utils/formato131Saldos';
@@ -296,19 +297,16 @@ export const Formato131Page: React.FC = () => {
                 <Label htmlFor="f131-producto" className="text-xs font-semibold text-slate-700">
                   Producto / Existencia
                 </Label>
-                <Select
+                <SelectorProducto
                   id="f131-producto"
-                  value={producto}
-                  onChange={(e) => setProducto(e.target.value)}
-                  className="h-9 text-xs"
-                >
-                  <option value="">Todos los productos</option>
-                  {productos.map((pr) => (
-                    <option key={pr.id} value={pr.id}>
-                      {pr.codigo_interno} · {pr.descripcion}
-                    </option>
-                  ))}
-                </Select>
+                  productos={productos}
+                  valor={producto ? Number(producto) : null}
+                  onCambio={(id) => setProducto(id ? String(id) : '')}
+                  fullWidth
+                  mostrarPrefijo={false}
+                  etiquetaTodos="Todos los productos"
+                  testId="f131-filtro-producto"
+                />
               </div>
 
               <div className="lg:col-span-2">
