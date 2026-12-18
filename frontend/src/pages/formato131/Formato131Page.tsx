@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { obtenerEstablecimientos, type Establecimiento } from '../../api/empresas';
 import { getProductos, type Producto } from '../../api/inventario';
 import { obtenerPeriodos, type Periodo } from '../../api/periodos';
@@ -30,7 +30,12 @@ import {
   Clock,
   Zap,
   Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
 } from 'lucide-react';
+import { PageHeader } from '../../components/ui/page-header';
+import { BotonCopiar } from '../../components/ui/boton-copiar';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -41,6 +46,7 @@ import { guardarPeriodo, leerPeriodoGuardado, periodoInicialReporte } from '../.
 import { Label } from '../../components/ui/label';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { filaSaldoFinal, filaSaldoInicial } from '../../utils/formato131Saldos';
+import { formatearDecimal, redondear, sumar } from '../../utils/decimal';
 import { mensajeErrorExportacion, nombreArchivoFormato131 } from '../../utils/descargaArchivo';
 
 const apiError = (error: unknown) => {
@@ -67,6 +73,7 @@ export const Formato131Page: React.FC = () => {
   const [establecimiento, setEstablecimiento] = useState('');
   const [producto, setProducto] = useState('');
   const [reporte, setReporte] = useState<Formato131Response | null>(null);
+  const [colapsados, setColapsados] = useState<Record<string, boolean>>({});
   const [real, setReal] = useState<PilotoReal | null>(null);
   const [resultado, setResultado] = useState<PilotoResultado | null>(null);
   const [form, setForm] = useState({
@@ -104,7 +111,9 @@ export const Formato131Page: React.FC = () => {
         setEstablecimientos(e);
         setProductos(pr);
         setPeriodo(periodoInicialReporte(p, leerPeriodoGuardado(empresaActiva?.id)));
-        setProducto(pr[0] ? String(pr[0].id) : '');
+        setProducto('');
+        setReporte(null);
+        setColapsados({});
         setProducto(pr[0] ? String(pr[0].id) : '');
       })
       .catch((e) => active && setError(apiError(e)));
@@ -119,13 +128,13 @@ export const Formato131Page: React.FC = () => {
     setBusy(true);
     setError('');
     try {
-      setReporte(
-        await obtenerFormato131({
-          periodo_id: periodo,
-          establecimiento_id: establecimiento || undefined,
-          producto_id: producto || undefined,
-        })
-      );
+      const data = await obtenerFormato131({
+        periodo_id: periodo,
+        establecimiento_id: establecimiento || undefined,
+        producto_id: producto || undefined,
+      });
+      setReporte(data);
+      setColapsados({});
     } catch (e) {
       setError(apiError(e));
     } finally {
@@ -190,54 +199,83 @@ export const Formato131Page: React.FC = () => {
     }
   };
 
+  const periodoSeleccionadoObj = useMemo(
+    () => periodos.find((p) => String(p.id) === String(periodo)) ?? null,
+    [periodos, periodo]
+  );
+
+  const totalValorizadoPeriodo = useMemo(() => {
+    if (!reporte || reporte.reportes.length === 0) return null;
+    const total = sumar(
+      ...reporte.reportes.map((r) => {
+        const fin = filaSaldoFinal(r);
+        return fin.costoTotal !== '—' ? fin.costoTotal : '0';
+      })
+    );
+    return formatearDecimal(redondear(total, 2));
+  }, [reporte]);
+
+  const todosColapsados = Boolean(
+    reporte &&
+      reporte.reportes.length > 1 &&
+      reporte.reportes.every((r) => colapsados[`${r.cabecera.establecimiento.id}-${r.cabecera.producto_id}`])
+  );
+
+  const alternarTodosColapsados = () => {
+    if (!reporte) return;
+    if (todosColapsados) {
+      setColapsados({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const r of reporte.reportes) {
+        next[`${r.cabecera.establecimiento.id}-${r.cabecera.producto_id}`] = true;
+      }
+      setColapsados(next);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      {/* 1. Encabezado principal y Navegación de Pestañas Integrada (Compacto, sin scroll) */}
+      {/* 1. Encabezado principal estándar + Pestañas y Exportación */}
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'formato' | 'piloto')}>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
-          <div>
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <FileCheck2 className="h-5 w-5 text-indigo-600 shrink-0" />
-              Kardex Valorizado (Formato 13.1)
-            </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Registro de inventario permanente valorizado y conciliación paralela
-            </p>
-          </div>
+        <PageHeader
+          title="Kardex Valorizado (Formato 13.1)"
+          description="Registro de inventario permanente valorizado (SUNAT Res. 234-2006) y conciliación paralela"
+          icon={FileCheck2}
+          actions={
+            <>
+              <TabsList className="inline-flex items-center h-9 p-1 overflow-hidden bg-slate-100 border border-slate-200/80 rounded-lg shadow-2xs">
+                <TabsTrigger value="formato" className="h-7 gap-1.5 px-3 text-xs font-semibold leading-none">
+                  <FileCheck2 className="h-3.5 w-3.5" />
+                  Formato 13.1
+                </TabsTrigger>
+                <TabsTrigger value="piloto" className="h-7 gap-1.5 px-3 text-xs font-semibold leading-none">
+                  <Gauge className="h-3.5 w-3.5" />
+                  Piloto Paralelo
+                </TabsTrigger>
+              </TabsList>
 
-          {/* Selector de Pestañas Compacto (Sin scroll vertical ni desbordamientos) */}
-          <div className="flex items-center gap-2 shrink-0">
-            <TabsList className="inline-flex items-center h-9 p-1 overflow-hidden bg-slate-100 border border-slate-200/80 rounded-lg shadow-2xs">
-              <TabsTrigger value="formato" className="h-7 gap-1.5 px-3 text-xs font-semibold leading-none">
-                <FileCheck2 className="h-3.5 w-3.5" />
-                Formato 13.1
-              </TabsTrigger>
-              <TabsTrigger value="piloto" className="h-7 gap-1.5 px-3 text-xs font-semibold leading-none">
-                <Gauge className="h-3.5 w-3.5" />
-                Piloto Paralelo
-              </TabsTrigger>
-            </TabsList>
-
-            {tab === 'formato' && (
-              <Button
-                type="button"
-                variant="success"
-                size="sm"
-                disabled={!periodo || busy || exporting}
-                onClick={descargarExcel}
-                className="shadow-xs h-9 text-xs font-semibold"
-                title="Exportar archivo oficial en formato Excel (.xlsx)"
-              >
-                {exporting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                ) : (
-                  <FileDown className="h-3.5 w-3.5 mr-1.5" />
-                )}
-                {exporting ? 'Generando Excel...' : 'Exportar Excel'}
-              </Button>
-            )}
-          </div>
-        </div>
+              {tab === 'formato' && (
+                <Button
+                  type="button"
+                  variant="success"
+                  size="sm"
+                  disabled={!periodo || busy || exporting}
+                  onClick={descargarExcel}
+                  className="shadow-xs h-9 text-xs font-semibold"
+                  title="Exportar archivo oficial en formato Excel (.xlsx)"
+                >
+                  {exporting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                  ) : (
+                    <FileDown className="h-3.5 w-3.5 mr-1.5" />
+                  )}
+                  {exporting ? 'Generando Excel...' : 'Exportar Excel'}
+                </Button>
+              )}
+            </>
+          }
+        />
 
         {/* 2. Alertas */}
         {error && (
@@ -331,14 +369,26 @@ export const Formato131Page: React.FC = () => {
 
           {/* Estado Inicial o Vacío */}
           {!reporte && (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-12 text-center">
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-12 px-4 text-center">
               <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
                 <FileCheck2 className="h-5 w-5 text-slate-500" />
               </div>
-              <h3 className="text-xs font-semibold text-slate-900">Seleccione los filtros para consultar el reporte oficial</h3>
-              <p className="text-xs text-slate-600 max-w-md mx-auto mt-0.5">
+              <h3 className="text-sm font-semibold text-slate-900">
+                {periodoSeleccionadoObj
+                  ? `Listo para emitir el Formato 13.1 de ${periodoSeleccionadoObj.anio}-${String(periodoSeleccionadoObj.mes).padStart(2, '0')}`
+                  : 'Seleccione un período para consultar el reporte oficial'}
+              </h3>
+              <p className="text-xs text-slate-600 max-w-md mx-auto mt-1">
                 Emisión reglamentaria de kardex permanente valorizado bajo normativa SUNAT Res. 234-2006.
               </p>
+              {periodoSeleccionadoObj && (
+                <div className="mt-4">
+                  <Button type="button" variant="primary" size="sm" disabled={busy} onClick={consultar}>
+                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Search className="h-3.5 w-3.5 mr-1.5" />}
+                    {busy ? 'Consultando...' : 'Consultar período seleccionado'}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -354,46 +404,116 @@ export const Formato131Page: React.FC = () => {
             </div>
           )}
 
+          {/* Cinta de resumen consolidado cuando hay más de una existencia */}
+          {reporte && reporte.reportes.length > 1 && (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                <span className="font-semibold text-slate-900">
+                  {reporte.reportes.length} existencias consultadas
+                </span>
+                {totalValorizadoPeriodo && (
+                  <span className="text-slate-600">
+                    Saldo final consolidado:{' '}
+                    <strong className="font-mono font-bold text-slate-950 tabular-nums">
+                      S/ {totalValorizadoPeriodo}
+                    </strong>
+                  </span>
+                )}
+                {reporte.fuente_cierre ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-xs text-slate-700">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                    <span className="font-medium">Cierre v{reporte.fuente_cierre.version}</span>
+                    <span className="text-slate-300">|</span>
+                    <code className="font-mono text-[11px] font-semibold text-slate-800">
+                      {reporte.fuente_cierre.hash.slice(0, 14)}…
+                    </code>
+                    <BotonCopiar
+                      valor={reporte.fuente_cierre.hash}
+                      etiqueta="Copiar hash SHA-256"
+                      className="h-5 w-5"
+                      onCopiado={() => toast.info('Hash SHA-256 copiado al portapapeles.')}
+                    />
+                  </span>
+                ) : (
+                  <Badge variant="neutral" size="xs">Cálculo Preliminar</Badge>
+                )}
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={alternarTodosColapsados}
+                className="h-7 shrink-0 gap-1.5 text-xs"
+              >
+                <ChevronsUpDown className="h-3.5 w-3.5 text-slate-500" />
+                {todosColapsados ? 'Expandir todas' : 'Contraer todas'}
+              </Button>
+            </div>
+          )}
+
           {/* Listado de reportes oficiales por existencia */}
-          {reporte?.reportes.map((r) => (
-            <div key={`${r.cabecera.establecimiento.id}-${r.cabecera.producto_id}`} className="shadow-2xs rounded-xl overflow-hidden border border-slate-200 bg-white">
+          {reporte?.reportes.map((r) => {
+            const clave = `${r.cabecera.establecimiento.id}-${r.cabecera.producto_id}`;
+            const estaColapsado = Boolean(colapsados[clave]);
+            const resumenFinal = filaSaldoFinal(r);
+            return (
+            <div key={clave} className="shadow-2xs rounded-xl overflow-hidden border border-slate-200 bg-white">
               {/* ============================================================ */}
               {/* CABECERA DE LA EXISTENCIA (DATOS ESENCIALES SIN DUPLICADOS) */}
               {/* ============================================================ */}
               <div className="border-b border-slate-200 bg-slate-50/75 px-4 py-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   {/* Identificación de la Existencia (Esencial e importante) */}
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono font-bold text-xs bg-white text-slate-900 px-2 py-0.5 rounded border border-slate-300 shadow-2xs tabular-nums">
-                        {r.cabecera.codigo_existencia}
-                      </span>
-                      <h2 className="font-bold text-sm text-slate-900 leading-tight">
-                        {r.cabecera.descripcion_existencia}
-                      </h2>
-                    </div>
+                  <div className="flex items-start gap-2 min-w-0">
+                    {reporte.reportes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setColapsados((prev) => ({ ...prev, [clave]: !prev[clave] }))}
+                        aria-expanded={!estaColapsado}
+                        aria-label={estaColapsado ? 'Expandir movimientos' : 'Contraer movimientos'}
+                        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                      >
+                        {estaColapsado ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                      </button>
+                    )}
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-xs bg-white text-slate-900 px-2 py-0.5 rounded border border-slate-300 shadow-2xs tabular-nums">
+                          {r.cabecera.codigo_existencia}
+                        </span>
+                        <h2 className="font-bold text-sm text-slate-900 leading-tight">
+                          {r.cabecera.descripcion_existencia}
+                        </h2>
+                        {estaColapsado && (
+                          <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                            · Saldo final: S/ {resumenFinal.costoTotal} ({resumenFinal.cantidad} u.)
+                          </span>
+                        )}
+                      </div>
 
-                    {/* Metadatos Técnicos SUNAT (Sin repetir RUC, Razón Social ni Período ya filtrado) */}
-                    <div className="flex items-center gap-2.5 text-xs text-slate-600 flex-wrap">
-                      <div className="flex items-center gap-1">
-                        <span className="text-slate-600 font-medium">Establecimiento:</span>
-                        <span className="font-medium text-slate-800">
-                          <span className="font-mono font-bold text-slate-700">{r.cabecera.establecimiento.codigo_sunat}</span> · {r.cabecera.establecimiento.nombre}
-                        </span>
-                      </div>
-                      <span className="text-slate-300">·</span>
-                      <div className="flex items-center gap-1">
-                        <span className="text-slate-600 font-medium">Tipo:</span>
-                        <span className="text-slate-700">
-                          <span className="font-mono font-bold text-slate-800">{r.cabecera.tipo_existencia.codigo}</span> · {r.cabecera.tipo_existencia.descripcion}
-                        </span>
-                      </div>
-                      <span className="text-slate-300">·</span>
-                      <div className="flex items-center gap-1">
-                        <span className="text-slate-600 font-medium">Unidad:</span>
-                        <span className="text-slate-700">
-                          <span className="font-mono font-bold text-slate-800">{r.cabecera.unidad_medida.codigo}</span> · {r.cabecera.unidad_medida.descripcion}
-                        </span>
+                      {/* Metadatos Técnicos SUNAT (Sin repetir RUC, Razón Social ni Período ya filtrado) */}
+                      <div className="flex items-center gap-2.5 text-xs text-slate-600 flex-wrap">
+                        <div className="flex items-center gap-1">
+                          <span className="text-slate-600 font-medium">Establecimiento:</span>
+                          <span className="font-medium text-slate-800">
+                            <span className="font-mono font-bold text-slate-700">{r.cabecera.establecimiento.codigo_sunat}</span> · {r.cabecera.establecimiento.nombre}
+                          </span>
+                        </div>
+                        <span className="text-slate-300">·</span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-slate-600 font-medium">Tipo:</span>
+                          <span className="text-slate-700">
+                            <span className="font-mono font-bold text-slate-800">{r.cabecera.tipo_existencia.codigo}</span> · {r.cabecera.tipo_existencia.descripcion}
+                          </span>
+                        </div>
+                        <span className="text-slate-300">·</span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-slate-600 font-medium">Unidad:</span>
+                          <span className="text-slate-700">
+                            <span className="font-mono font-bold text-slate-800">{r.cabecera.unidad_medida.codigo}</span> · {r.cabecera.unidad_medida.descripcion}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -412,6 +532,12 @@ export const Formato131Page: React.FC = () => {
                           <code className="font-mono text-xs font-semibold text-slate-800 bg-white px-1.5 py-0.5 rounded border border-slate-200/80">
                             {reporte.fuente_cierre.hash.slice(0, 16)}…
                           </code>
+                          <BotonCopiar
+                            valor={reporte.fuente_cierre.hash}
+                            etiqueta="Copiar hash SHA-256"
+                            className="h-5 w-5"
+                            onCopiado={() => toast.info('Hash SHA-256 copiado al portapapeles.')}
+                          />
                         </div>
                       </div>
                     ) : (
@@ -426,45 +552,46 @@ export const Formato131Page: React.FC = () => {
               {/* ============================================================ */}
               {/* TABLA OFICIAL DE MOVIMIENTOS SUNAT                           */}
               {/* ============================================================ */}
-              <div className="overflow-x-auto bg-white overscroll-contain">
+              {!estaColapsado && (
+              <div className="max-h-[65vh] overflow-auto bg-white overscroll-contain">
                 <table className="w-full text-sm text-left border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10 shadow-2xs">
                     <tr className="bg-slate-100 text-xs font-bold text-slate-800 uppercase tracking-wider text-center border-b border-slate-300">
-                      <th rowSpan={2} className="py-2.5 px-3 border-r border-slate-200 w-24">Fecha</th>
-                      <th colSpan={3} className="py-1.5 px-3 border-r border-slate-200 bg-slate-100/90 text-slate-700">
+                      <th rowSpan={2} className="py-2.5 px-3 border-r border-slate-200 w-24 bg-slate-100">Fecha</th>
+                      <th colSpan={3} className="py-1.5 px-3 border-r border-slate-200 bg-slate-100 text-slate-700">
                         Documento de Traslado / Comprobante
                       </th>
-                      <th rowSpan={2} className="py-2.5 px-3 border-r border-slate-300 w-20">Tipo Op.</th>
-                      <th colSpan={3} className="py-1.5 px-3 border-r border-slate-300 bg-slate-100 text-slate-800 font-bold">
+                      <th rowSpan={2} className="py-2.5 px-3 border-r border-slate-300 w-20 bg-slate-100">Tipo Op.</th>
+                      <th colSpan={3} className="py-1.5 px-3 border-r border-slate-300 bg-emerald-50/90 text-emerald-900 font-bold">
                         Entradas
                       </th>
-                      <th colSpan={3} className="py-1.5 px-3 border-r border-slate-300 bg-slate-100 text-slate-800 font-bold">
+                      <th colSpan={3} className="py-1.5 px-3 border-r border-slate-300 bg-amber-50/90 text-amber-900 font-bold">
                         Salidas
                       </th>
-                      <th colSpan={3} className="py-1.5 px-3 bg-slate-100 text-slate-900 font-extrabold">
+                      <th colSpan={3} className="py-1.5 px-3 bg-slate-200/80 text-slate-900 font-extrabold">
                         Saldo Final
                       </th>
                     </tr>
                     <tr className="bg-slate-50 text-xs font-semibold text-slate-700 border-b border-slate-300">
                       {/* Documento */}
-                      <th className="py-1.5 px-2 text-center">Tipo</th>
-                      <th className="py-1.5 px-2 text-center">Serie</th>
-                      <th className="py-1.5 px-2 text-center border-r border-slate-200">Número</th>
+                      <th className="py-1.5 px-2 text-center bg-slate-50">Tipo</th>
+                      <th className="py-1.5 px-2 text-center bg-slate-50">Serie</th>
+                      <th className="py-1.5 px-2 text-center border-r border-slate-200 bg-slate-50">Número</th>
 
                       {/* Entradas */}
-                      <th className="py-1.5 px-2.5 text-right font-mono">Cantidad</th>
-                      <th className="py-1.5 px-2.5 text-right font-mono">Costo Unit.</th>
-                      <th className="py-1.5 px-2.5 text-right font-mono border-r border-slate-300 font-bold">Costo Total</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono bg-emerald-50/40">Cantidad</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono bg-emerald-50/40">Costo Unit.</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono border-r border-slate-300 font-bold bg-emerald-50/40">Costo Total</th>
 
                       {/* Salidas */}
-                      <th className="py-1.5 px-2.5 text-right font-mono">Cantidad</th>
-                      <th className="py-1.5 px-2.5 text-right font-mono">Costo Unit.</th>
-                      <th className="py-1.5 px-2.5 text-right font-mono border-r border-slate-300 font-bold">Costo Total</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono bg-amber-50/40">Cantidad</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono bg-amber-50/40">Costo Unit.</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono border-r border-slate-300 font-bold bg-amber-50/40">Costo Total</th>
 
                       {/* Saldo Final */}
-                      <th className="py-1.5 px-2.5 text-right font-mono">Cantidad</th>
-                      <th className="py-1.5 px-2.5 text-right font-mono">Costo Unit.</th>
-                      <th className="py-1.5 px-2.5 text-right font-mono font-bold text-slate-900">Costo Total</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono bg-slate-100/90">Cantidad</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono bg-slate-100/90">Costo Unit.</th>
+                      <th className="py-1.5 px-2.5 text-right font-mono font-bold text-slate-900 bg-slate-100/90">Costo Total</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-mono tabular-nums text-sm">
@@ -571,9 +698,10 @@ export const Formato131Page: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              )}
 
               {/* Microdiferencia de cierre si aplica */}
-              {r.microdiferencia_cierre !== '0.00000000' && (
+              {!estaColapsado && r.microdiferencia_cierre !== '0.00000000' && (
                 <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-800 flex items-center gap-2">
                   <Info className="h-4 w-4 text-amber-600 shrink-0" />
                   <span>
@@ -590,7 +718,8 @@ export const Formato131Page: React.FC = () => {
                 </div>
               )}
             </div>
-          ))}
+          );
+          })}
         </TabsContent>
 
         {/* ==================================================================== */}
@@ -632,19 +761,16 @@ export const Formato131Page: React.FC = () => {
 
                     <div className="space-y-1">
                       <Label htmlFor="piloto-producto" className="text-xs font-semibold text-slate-700">Producto de Muestra</Label>
-                      <Select
+                      <SelectorProducto
                         id="piloto-producto"
-                        value={producto}
-                        onChange={(e) => setProducto(e.target.value)}
-                        className="h-9 text-xs"
-                      >
-                        <option value="">Seleccione...</option>
-                        {productos.map((pr) => (
-                          <option key={pr.id} value={pr.id}>
-                            {pr.codigo_interno} · {pr.descripcion}
-                          </option>
-                        ))}
-                      </Select>
+                        productos={productos}
+                        valor={producto ? Number(producto) : null}
+                        onCambio={(id) => setProducto(id ? String(id) : '')}
+                        fullWidth
+                        mostrarPrefijo={false}
+                        etiquetaTodos="Seleccione un producto..."
+                        testId="piloto-filtro-producto"
+                      />
                     </div>
                   </div>
 
