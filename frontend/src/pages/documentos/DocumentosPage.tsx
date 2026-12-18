@@ -87,6 +87,7 @@ import { Select } from '../../components/ui/select'
 import { Label } from '../../components/ui/label'
 import { Modal } from '../../components/ui/modal'
 import { AlertaFormulario } from '../../components/ui/alerta-formulario'
+import { FiltrosActivos, type FiltroActivoChip } from '../../components/ui/filtros-activos'
 import { mensajesDeErrorApi } from '../../utils/errores'
 import { useToast } from '../../context/useToast'
 import { useConfirm } from '../../context/useConfirm'
@@ -917,6 +918,65 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
   const alertaRevision = alertaDe('revision')
   const alertaAnulacion = alertaDe('anulacion')
 
+  const limpiarFiltros = () => {
+    setFiltroClaseNotas('')
+    setFiltroPeriodo('')
+    setFiltroEstado('')
+    setFiltroRevision('')
+    setFiltroBusqueda('')
+    setMostrarAnulados(false)
+  }
+
+  const chipsFiltros: FiltroActivoChip[] = []
+  if (vista === 'NOTAS' && filtroClaseNotas) {
+    chipsFiltros.push({
+      clave: 'clase',
+      etiqueta: 'Clase',
+      valor: filtroClaseNotas === 'COMPRA' ? 'Compras' : 'Ventas',
+      onClear: () => setFiltroClaseNotas(''),
+    })
+  }
+  if (filtroPeriodo) {
+    const p = periodos.find((x) => x.id === filtroPeriodo)
+    chipsFiltros.push({
+      clave: 'periodo',
+      etiqueta: 'Período',
+      valor: p ? `${p.anio}-${String(p.mes).padStart(2, '0')}` : String(filtroPeriodo),
+      onClear: () => setFiltroPeriodo(''),
+    })
+  }
+  if (filtroEstado) {
+    chipsFiltros.push({
+      clave: 'estado',
+      etiqueta: 'Estado',
+      valor: filtroEstado,
+      onClear: () => setFiltroEstado(''),
+    })
+  }
+  if (filtroRevision) {
+    chipsFiltros.push({
+      clave: 'revision',
+      etiqueta: 'Revisión',
+      valor: filtroRevision,
+      onClear: () => setFiltroRevision(''),
+    })
+  }
+  if (filtroBusqueda.trim()) {
+    chipsFiltros.push({
+      clave: 'busqueda',
+      etiqueta: 'Búsqueda',
+      valor: filtroBusqueda.trim(),
+      onClear: () => setFiltroBusqueda(''),
+    })
+  }
+  if (mostrarAnulados && !filtroEstado) {
+    chipsFiltros.push({
+      clave: 'anulados',
+      etiqueta: 'Incluye anulados',
+      onClear: () => setMostrarAnulados(false),
+    })
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -1049,6 +1109,11 @@ export const DocumentosPage: React.FC<DocumentosPageProps> = ({ vista = 'COMPROB
             />
             Mostrar anulados
           </label>
+          <FiltrosActivos
+            chips={chipsFiltros}
+            onLimpiarTodo={limpiarFiltros}
+            className="mt-3 pt-2.5 border-t border-slate-100"
+          />
         </CardContent>
       </Card>
 
