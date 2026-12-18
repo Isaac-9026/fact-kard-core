@@ -32,6 +32,7 @@ import { BannerBienvenida } from '../../components/dashboard/BannerBienvenida';
 import { generarThemingDashboard } from '../../utils/identidadEmpresa';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
+import { DashboardSkeleton } from '../../components/ui/skeleton';
 
 const GraficosDashboard = lazy(() => import('../../components/dashboard/GraficosDashboard'));
 
@@ -274,7 +275,7 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {mostrarGraficos ? (
-        <Suspense fallback={<div className="h-72 animate-pulse rounded-lg border border-slate-200 bg-slate-50" />}>
+        <Suspense fallback={<DashboardSkeleton />}>
           <GraficosDashboard
             periodoId={datos.periodo?.id ?? null}
             periodos={periodosLista}

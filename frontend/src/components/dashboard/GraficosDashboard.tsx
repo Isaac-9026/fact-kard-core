@@ -10,6 +10,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Select } from '../ui/select';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
+import { DashboardSkeleton } from '../ui/skeleton';
 import { obtenerGraficosDashboard, type GraficosDashboardResponse, type Kpi } from '../../api/dashboard';
 import { getProductos } from '../../api/inventario';
 import { SelectorProducto } from './SelectorProducto';
@@ -331,6 +332,8 @@ const GraficosDashboard: React.FC<{
   const [productos, setProductos] = useState<OpcionProducto[]>([]);
   const [empresaFiltro, setEmpresaFiltro] = useState(empresaId);
   const [tab, setTab] = useState<'resumen' | 'productos'>('resumen');
+  const [claveCargada, setClaveCargada] = useState('');
+  const claveActual = `${empresaId}-${periodoId ?? 'auto'}-${meses}-${productoId ?? 'all'}-${recarga}`;
 
   if (empresaFiltro !== empresaId) {
     setEmpresaFiltro(empresaId);
@@ -348,10 +351,21 @@ const GraficosDashboard: React.FC<{
   useEffect(() => {
     let vigente = true;
     obtenerGraficosDashboard(periodoId, meses, productoId)
-      .then((r) => { if (vigente) { setDatos(r); setError(false); } })
-      .catch(() => { if (vigente) setError(true); });
+      .then((r) => {
+        if (vigente) {
+          setDatos(r);
+          setError(false);
+          setClaveCargada(claveActual);
+        }
+      })
+      .catch(() => {
+        if (vigente) {
+          setError(true);
+          setClaveCargada(claveActual);
+        }
+      });
     return () => { vigente = false; };
-  }, [periodoId, empresaId, recarga, meses, productoId]);
+  }, [periodoId, empresaId, recarga, meses, productoId, claveActual]);
 
   const elegirProducto = (id: number | null) => {
     setProductoId(id);
@@ -371,11 +385,13 @@ const GraficosDashboard: React.FC<{
   if (!datos) {
     return (
       <div className="space-y-4">
-        <div className="h-96 animate-pulse rounded-xl border border-slate-200 bg-slate-50" />
+        <DashboardSkeleton />
         {seccionCierre}
       </div>
     );
   }
+
+  const actualizando = claveCargada !== '' && claveCargada !== claveActual;
 
   const barras = serieMensualGrafico(datos.serie_mensual);
   const inventario = topInventarioGrafico(datos.inventario.top_productos);
@@ -432,7 +448,12 @@ const GraficosDashboard: React.FC<{
           </TabsList>
         </Tabs>
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5" data-testid="dashboard-kpis">
+      <div
+        className={`grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5 transition-opacity duration-150 ${
+          actualizando ? 'opacity-60' : 'opacity-100'
+        }`}
+        data-testid="dashboard-kpis"
+      >
         <TarjetaKpi titulo="Ventas netas" puntos={tendenciaKpi(serie, 'ventas')} valor={soles(k?.ventas.actual)} acento={COLORES.ventas}
           icono={<TrendingUp className="h-4 w-4" />}
           detalle={`${k?.comprobantes ?? 0} ${k?.comprobantes === 1 ? 'comprobante' : 'comprobantes'} · sin IGV`}
