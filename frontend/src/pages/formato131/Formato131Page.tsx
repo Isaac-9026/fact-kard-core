@@ -37,6 +37,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Select } from '../../components/ui/select';
 import { SelectorProducto } from '../../components/dashboard/SelectorProducto';
+import { guardarPeriodo, leerPeriodoGuardado, periodoInicialReporte } from '../../utils/kardexVista';
 import { Label } from '../../components/ui/label';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { filaSaldoFinal, filaSaldoInicial } from '../../utils/formato131Saldos';
@@ -102,7 +103,8 @@ export const Formato131Page: React.FC = () => {
         setPeriodos(p);
         setEstablecimientos(e);
         setProductos(pr);
-        setPeriodo(p[0] ? String(p[0].id) : '');
+        setPeriodo(periodoInicialReporte(p, leerPeriodoGuardado(empresaActiva?.id)));
+        setProducto(pr[0] ? String(pr[0].id) : '');
         setProducto(pr[0] ? String(pr[0].id) : '');
       })
       .catch((e) => active && setError(apiError(e)));
@@ -262,7 +264,10 @@ export const Formato131Page: React.FC = () => {
                 <Select
                   id="f131-periodo"
                   value={periodo}
-                  onChange={(e) => setPeriodo(e.target.value)}
+                  onChange={(e) => {
+                    setPeriodo(e.target.value);
+                    guardarPeriodo(empresaActiva?.id, e.target.value);
+                  }}
                   className="h-9 text-xs"
                 >
                   <option value="">Seleccione un período...</option>

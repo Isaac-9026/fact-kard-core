@@ -28,6 +28,7 @@ import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { CostoVentaAnual } from './CostoVentaAnual'
 import { formatearDecimal } from '../../utils/decimal'
 import { mensajesDeErrorApi } from '../../utils/errores'
+import { guardarPeriodo, leerPeriodoGuardado, periodoInicialReporte } from '../../utils/kardexVista'
 import {
   ETIQUETAS_COMPRA, ETIQUETAS_CONCILIACION, ETIQUETAS_DESGLOSE, conceptosConImporte, conSigno, cuadra, esCero, filasFormula,
   textosComparacion, validarRangoPeriodos,
@@ -168,7 +169,10 @@ export function CostoVentaPage() {
         if (!activo) return
         setPeriodos(ps)
         setProductos(prs)
-        setDesde((actual) => actual || ps[0]?.id || '')
+        const inicial = periodoInicialReporte(ps, leerPeriodoGuardado(empresaActiva?.id))
+        setDesde(inicial ? Number(inicial) : '')
+        setHasta('')
+        setDatos(null)
       })
       .catch((e) => activo && setError(mensajesDeErrorApi(e, 'No se pudieron cargar los períodos.')))
     return () => { activo = false }
@@ -227,7 +231,15 @@ export function CostoVentaPage() {
         <CardContent className="grid grid-cols-1 gap-3 pt-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
             <Label required htmlFor="cv-desde">Período</Label>
-            <Select id="cv-desde" value={desde} onChange={(e) => setDesde(e.target.value ? Number(e.target.value) : '')}>
+            <Select
+              id="cv-desde"
+              value={desde}
+              onChange={(e) => {
+                const val = e.target.value ? Number(e.target.value) : ''
+                setDesde(val)
+                guardarPeriodo(empresaActiva?.id, val ? String(val) : '')
+              }}
+            >
               <option value="">Seleccione…</option>
               {periodosOrdenados.map((p) => <option key={p.id} value={p.id}>{etiquetaPeriodo(p)} ({p.estado})</option>)}
             </Select>

@@ -46,6 +46,7 @@ import { Label } from '../../components/ui/label';
 import { formatearDecimal } from '../../utils/decimal';
 import { ModalConfirmarCierre } from './ModalConfirmarCierre';
 import { BotonCopiar } from '../../components/ui/boton-copiar';
+import { guardarPeriodo, leerPeriodoGuardado, periodoInicialReporte } from '../../utils/kardexVista';
 
 const etiqueta = (p: { anio: number; mes: number }) => `${p.anio}-${String(p.mes).padStart(2, '0')}`;
 // Redondeo decimal ROUND_HALF_UP (sin pasar por float); vacío se muestra como 0.
@@ -104,6 +105,8 @@ export const CierresPage: React.FC = () => {
       setPeriodos(p);
       setCierres(c);
       setSeleccion(c[0] || null);
+      const inicial = periodoInicialReporte(p, leerPeriodoGuardado(empresaId));
+      setPeriodoId((actual) => (actual && p.some((x) => String(x.id) === actual) ? actual : inicial));
     } catch {
       setError('No fue posible cargar los períodos y snapshots.');
     } finally {
@@ -264,7 +267,10 @@ export const CierresPage: React.FC = () => {
               <Select
                 id="periodo-cierre-select"
                 value={periodoId}
-                onChange={(e) => setPeriodoId(e.target.value)}
+                onChange={(e) => {
+                  setPeriodoId(e.target.value);
+                  guardarPeriodo(empresaId, e.target.value);
+                }}
                 className="h-9 text-xs"
               >
                 <option value="">Seleccione un período para operar...</option>
