@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filaSaldoInicialKardex, guardarPeriodo, leerPeriodoGuardado, periodoInicialKardex, textoCppFinal } from './kardexVista.ts';
+import { filaSaldoInicialKardex, guardarPeriodo, leerPeriodoGuardado, periodoInicialKardex, periodoInicialReporte, textoCppFinal } from './kardexVista.ts';
 
 const fmt = (v: string) => Number(v).toFixed(6);
 
@@ -36,6 +36,15 @@ test('3. período inicial: selección guardada válida, si no el último abierto
   assert.equal(periodoInicialKardex(periodos, ''), '');      // "Todos los períodos" también se recuerda
   assert.equal(periodoInicialKardex(periodos, '99'), '4');   // guardado inválido (otra empresa o borrado)
   assert.equal(periodoInicialKardex([], null), '');
+});
+
+test('periodoInicialReporte recuerda selección válida pero evita vacío cuando hay períodos', () => {
+  const periodos = [{ id: 5, estado: 'CERRADO' }, { id: 4, estado: 'ABIERTO' }, { id: 2, estado: 'CERRADO' }];
+  assert.equal(periodoInicialReporte(periodos, '2'), '2');
+  assert.equal(periodoInicialReporte(periodos, ''), '4');
+  assert.equal(periodoInicialReporte(periodos, null), '4');
+  assert.equal(periodoInicialReporte([{ id: 5, estado: 'CERRADO' }], null), '5');
+  assert.equal(periodoInicialReporte([], null), '');
 });
 
 test('la selección se guarda por empresa y tolera almacenamiento no disponible', () => {

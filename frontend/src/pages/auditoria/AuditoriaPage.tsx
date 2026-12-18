@@ -28,6 +28,7 @@ import type { AxiosError } from 'axios'
 import { PageHeader } from '../../components/ui/page-header'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent } from '../../components/ui/card'
+import { FiltrosActivos, type FiltroActivoChip } from '../../components/ui/filtros-activos'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../../components/ui/table'
 import { Badge } from '../../components/ui/badge'
 import { Input } from '../../components/ui/input'
@@ -150,6 +151,24 @@ export const AuditoriaPage: React.FC = () => {
     setTimeout(() => setCopiedSide(null), 2000)
   }
 
+  const chipsFiltros: FiltroActivoChip[] = []
+  if (filtroEntidad.trim()) {
+    chipsFiltros.push({
+      clave: 'entidad',
+      etiqueta: 'Entidad',
+      valor: filtroEntidad.trim(),
+      onClear: () => setFiltroEntidad(''),
+    })
+  }
+  if (filtroAccion.trim()) {
+    chipsFiltros.push({
+      clave: 'accion',
+      etiqueta: 'Acción',
+      valor: filtroAccion.trim(),
+      onClear: () => setFiltroAccion(''),
+    })
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -266,6 +285,11 @@ export const AuditoriaPage: React.FC = () => {
               )
             })}
           </div>
+          <FiltrosActivos
+            chips={chipsFiltros}
+            onLimpiarTodo={handleClearFilters}
+            className="pt-2 border-t border-slate-100"
+          />
         </CardContent>
       </Card>
 

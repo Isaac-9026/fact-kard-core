@@ -45,6 +45,8 @@ import { Select } from '../../components/ui/select';
 import { Label } from '../../components/ui/label';
 import { formatearDecimal } from '../../utils/decimal';
 import { ModalConfirmarCierre } from './ModalConfirmarCierre';
+import { BotonCopiar } from '../../components/ui/boton-copiar';
+import { guardarPeriodo, leerPeriodoGuardado, periodoInicialReporte } from '../../utils/kardexVista';
 
 const etiqueta = (p: { anio: number; mes: number }) => `${p.anio}-${String(p.mes).padStart(2, '0')}`;
 // Redondeo decimal ROUND_HALF_UP (sin pasar por float); vacío se muestra como 0.
@@ -103,6 +105,8 @@ export const CierresPage: React.FC = () => {
       setPeriodos(p);
       setCierres(c);
       setSeleccion(c[0] || null);
+      const inicial = periodoInicialReporte(p, leerPeriodoGuardado(empresaId));
+      setPeriodoId((actual) => (actual && p.some((x) => String(x.id) === actual) ? actual : inicial));
     } catch {
       setError('No fue posible cargar los períodos y snapshots.');
     } finally {
@@ -263,7 +267,10 @@ export const CierresPage: React.FC = () => {
               <Select
                 id="periodo-cierre-select"
                 value={periodoId}
-                onChange={(e) => setPeriodoId(e.target.value)}
+                onChange={(e) => {
+                  setPeriodoId(e.target.value);
+                  guardarPeriodo(empresaId, e.target.value);
+                }}
                 className="h-9 text-xs"
               >
                 <option value="">Seleccione un período para operar...</option>
@@ -423,8 +430,15 @@ export const CierresPage: React.FC = () => {
                     return (
                       <tr
                         key={c.id}
+                        tabIndex={0}
                         onClick={() => void ver(c)}
-                        className={`cursor-pointer transition-colors ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void ver(c);
+                          }
+                        }}
+                        className={`cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
                           isSelected ? 'bg-indigo-50/70 border-l-2 border-indigo-600 font-medium' : 'hover:bg-slate-50'
                         }`}
                       >
@@ -460,6 +474,11 @@ export const CierresPage: React.FC = () => {
                             <code className="bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-mono text-slate-700">
                               {c.hash_resultado.slice(0, 16)}…
                             </code>
+                            <BotonCopiar
+                              valor={c.hash_resultado}
+                              etiqueta="Copiar hash SHA-256"
+                              onCopiado={() => toast.info('Hash SHA-256 copiado al portapapeles.')}
+                            />
                           </div>
                         </td>
                         <td className="py-2.5 px-3 text-center">

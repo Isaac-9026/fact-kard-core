@@ -44,9 +44,11 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Select } from '../../components/ui/select';
+import { SelectorProducto } from '../../components/dashboard/SelectorProducto';
 import { TableSkeleton } from '../../components/ui/skeleton';
 import { EmptyState } from '../../components/ui/empty-state';
 import { Label } from '../../components/ui/label';
+import { FiltrosActivos, type FiltroActivoChip } from '../../components/ui/filtros-activos';
 import { formatearDecimal } from '../../utils/decimal';
 
 // Bloque 9: formato con redondeo decimal ROUND_HALF_UP (sin pasar por float).
@@ -206,6 +208,95 @@ export const KardexPage: React.FC = () => {
     return productos.find((p) => String(p.id) === String(productoId));
   }, [productoId, productos]);
 
+  const aplicarFiltroRapido = (cambios: Partial<KardexFiltros>) => {
+    const siguiente: KardexFiltros = { ...consulta.filtros, ...cambios };
+    if ('producto_id' in cambios) {
+      setProductoId(cambios.producto_id ? String(cambios.producto_id) : '');
+    }
+    if ('periodo_id' in cambios) {
+      const val = cambios.periodo_id ? String(cambios.periodo_id) : '';
+      setPeriodoId(val);
+      guardarPeriodo(empresaActiva?.id, val);
+    }
+    if ('almacen_id' in cambios) {
+      setAlmacenId(cambios.almacen_id ? String(cambios.almacen_id) : '');
+    }
+    if ('tipo_operacion_id' in cambios) {
+      setTipoOperacionId(cambios.tipo_operacion_id ? String(cambios.tipo_operacion_id) : '');
+    }
+    if ('fecha_desde' in cambios) {
+      setFechaDesde(cambios.fecha_desde ?? '');
+    }
+    if ('fecha_hasta' in cambios) {
+      setFechaHasta(cambios.fecha_hasta ?? '');
+    }
+    if ('ocultar_revertidos' in cambios) {
+      setOcultarRevertidos(cambios.ocultar_revertidos === '1');
+    }
+    void cargarKardex(siguiente);
+  };
+
+  const chipsFiltros: FiltroActivoChip[] = [];
+  if (consulta.filtros.producto_id) {
+    const prod = productos.find((p) => p.id === Number(consulta.filtros.producto_id));
+    chipsFiltros.push({
+      clave: 'producto',
+      etiqueta: 'Producto',
+      valor: prod ? prod.codigo_interno : `#${consulta.filtros.producto_id}`,
+      onClear: () => aplicarFiltroRapido({ producto_id: undefined }),
+    });
+  }
+  if (consulta.filtros.periodo_id) {
+    const per = periodos.find((p) => p.id === Number(consulta.filtros.periodo_id));
+    chipsFiltros.push({
+      clave: 'periodo',
+      etiqueta: 'Período',
+      valor: per ? `${per.anio}-${String(per.mes).padStart(2, '0')}` : `#${consulta.filtros.periodo_id}`,
+      onClear: () => aplicarFiltroRapido({ periodo_id: undefined }),
+    });
+  }
+  if (consulta.filtros.almacen_id) {
+    const alm = almacenes.find((a) => a.id === Number(consulta.filtros.almacen_id));
+    chipsFiltros.push({
+      clave: 'almacen',
+      etiqueta: 'Almacén',
+      valor: alm ? alm.codigo : `#${consulta.filtros.almacen_id}`,
+      onClear: () => aplicarFiltroRapido({ almacen_id: undefined }),
+    });
+  }
+  if (consulta.filtros.tipo_operacion_id) {
+    const op = tiposOperacion.find((o) => o.id === Number(consulta.filtros.tipo_operacion_id));
+    chipsFiltros.push({
+      clave: 'operacion',
+      etiqueta: 'Operación',
+      valor: op ? (op.codigo_sunat || op.codigo_interno || op.descripcion) : `#${consulta.filtros.tipo_operacion_id}`,
+      onClear: () => aplicarFiltroRapido({ tipo_operacion_id: undefined }),
+    });
+  }
+  if (consulta.filtros.fecha_desde) {
+    chipsFiltros.push({
+      clave: 'fecha_desde',
+      etiqueta: 'Desde',
+      valor: consulta.filtros.fecha_desde,
+      onClear: () => aplicarFiltroRapido({ fecha_desde: undefined }),
+    });
+  }
+  if (consulta.filtros.fecha_hasta) {
+    chipsFiltros.push({
+      clave: 'fecha_hasta',
+      etiqueta: 'Hasta',
+      valor: consulta.filtros.fecha_hasta,
+      onClear: () => aplicarFiltroRapido({ fecha_hasta: undefined }),
+    });
+  }
+  if (consulta.filtros.ocultar_revertidos !== '1') {
+    chipsFiltros.push({
+      clave: 'revertidos',
+      etiqueta: 'Mostrando revertidos',
+      onClear: () => aplicarFiltroRapido({ ocultar_revertidos: '1' }),
+    });
+  }
+
   return (
     <div className="space-y-4">
       {/* 1. Encabezado principal compacto */}
@@ -237,20 +328,17 @@ export const KardexPage: React.FC = () => {
                   </span>
                 )}
               </div>
-              <Select
+              <input type="hidden" name="producto_id" value={productoId} />
+              <SelectorProducto
                 id="kardex-producto"
-                name="producto_id"
-                value={productoId}
-                onChange={(e) => setProductoId(e.target.value)}
-                className="h-9 text-sm w-full"
-              >
-                <option value="">Todos los productos</option>
-                {productos.map((prod) => (
-                  <option key={prod.id} value={prod.id}>
-                    {prod.codigo_interno} — {prod.descripcion}
-                  </option>
-                ))}
-              </Select>
+                productos={productos}
+                valor={productoId ? Number(productoId) : null}
+                onCambio={(id) => setProductoId(id ? String(id) : '')}
+                fullWidth
+                mostrarPrefijo={false}
+                etiquetaTodos="Todos los productos"
+                testId="kardex-filtro-producto"
+              />
             </div>
 
             {/* Período Contable */}
@@ -262,7 +350,10 @@ export const KardexPage: React.FC = () => {
                 id="kardex-periodo"
                 name="periodo_id"
                 value={periodoId}
-                onChange={(e) => setPeriodoId(e.target.value)}
+                onChange={(e) => {
+                  setPeriodoId(e.target.value);
+                  guardarPeriodo(empresaActiva?.id, e.target.value);
+                }}
                 className="h-9 text-sm w-full"
               >
                 <option value="">Todos los períodos</option>
@@ -413,6 +504,11 @@ export const KardexPage: React.FC = () => {
             </div>
           </div>
         </form>
+        <FiltrosActivos
+          chips={chipsFiltros}
+          onLimpiarTodo={handleLimpiarFiltros}
+          className="pt-2.5 border-t border-slate-100"
+        />
       </div>
 
       {/* 3. Cinta Horizontal de 4 Indicadores Compactos */}

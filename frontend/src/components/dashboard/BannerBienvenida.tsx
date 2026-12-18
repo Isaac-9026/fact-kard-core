@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { ArrowRight, CalendarRange, Lock, Receipt, RefreshCw, ShoppingCart } from 'lucide-react';
 import { generarThemingDashboard } from '../../utils/identidadEmpresa';
+import { BotonCopiar } from '../ui/boton-copiar';
 
 interface Props {
   usuario: string | null;
@@ -138,9 +139,10 @@ export const BannerBienvenida: React.FC<Props> = ({
               Bienvenido nuevamente{usuario ? `, ${usuario}` : ''}
             </h1>
             {empresa ? (
-              <p className="mt-1 text-sm text-white/90">
+              <p className="mt-1 inline-flex flex-wrap items-center gap-1.5 text-sm text-white/90">
                 <span className="font-semibold text-white">{empresa.razon_social}</span>
-                <span className="text-white/70"> · RUC {empresa.ruc}</span>
+                <span className="text-white/70 font-mono text-xs"> · RUC {empresa.ruc}</span>
+                <BotonCopiar valor={empresa.ruc} etiqueta="Copiar RUC" tema="dark" className="h-5 w-5" />
               </p>
             ) : (
               <p className="mt-1 text-sm text-white/90">Seleccione una empresa para ver su información.</p>

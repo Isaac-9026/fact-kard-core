@@ -35,6 +35,17 @@ export function periodoInicialKardex(periodos: PeriodoBasico[], guardado: string
   return abierto ? String(abierto.id) : '';
 }
 
+/**
+ * Período inicial para reportes y cierres donde "Todos" ('') no aplica:
+ * reutiliza el último período válido recordado para la empresa o cae al último abierto / más reciente.
+ */
+export function periodoInicialReporte(periodos: PeriodoBasico[], guardado: string | null): string {
+  if (guardado && periodos.some((p) => String(p.id) === guardado)) return guardado;
+  const abierto = periodos.find((p) => p.estado === 'ABIERTO');
+  if (abierto) return String(abierto.id);
+  return periodos[0] ? String(periodos[0].id) : '';
+}
+
 export function leerPeriodoGuardado(empresaId: number | string | undefined, almacen?: Storage): string | null {
   if (empresaId === undefined) return null;
   try {

@@ -183,20 +183,21 @@ export const PaletaComandos: React.FC<PaletaComandosProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Buscador rápido de módulos y empresas"
-        className="relative z-10 w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+        className="relative z-10 w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 motion-reduce:animate-none"
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100">
+        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100 focus-within:ring-2 focus-within:ring-inset focus-within:ring-slate-900/20">
           <Search className="h-4 w-4 text-slate-400 shrink-0" />
           <input
             ref={inputRef}
             type="text"
+            aria-label="Buscar módulo, acción o empresa"
             value={consulta}
             onChange={(e) => {
               setConsulta(e.target.value);
               setIndiceActivo(0);
             }}
             placeholder="Ir a módulo, acción o empresa (RUC / razón social)…"
-            className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none"
           />
           {consulta && (
             <button

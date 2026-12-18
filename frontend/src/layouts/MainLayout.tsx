@@ -65,6 +65,7 @@ import {
 } from '../components/ui/collapsible'
 import { NAV_SECCIONES, itemActivo, type IconoNav } from '../navegacion'
 import {
+  generarThemingDashboard,
   generarThemingSidebar,
   obtenerFiltroLogo,
   obtenerInicialesEmpresa,
@@ -497,6 +498,35 @@ export const MainLayout: React.FC = () => {
     return generarThemingSidebar(empresaActiva?.color_tema)
   }, [empresaActiva?.color_tema])
 
+  const temaTopbar = React.useMemo(() => {
+    return generarThemingDashboard(empresaActiva?.color_tema)
+  }, [empresaActiva?.color_tema])
+
+  // Publica las variables de acento en :root para que páginas y modales con Portal hereden el color de la empresa.
+  React.useEffect(() => {
+    const root = document.documentElement
+    const claves = [
+      '--tenant-dash-accent',
+      '--tenant-dash-accent-hover',
+      '--tenant-dash-accent-text',
+      '--tenant-dash-accent-soft',
+    ] as const
+    if (temaTopbar) {
+      for (const k of claves) {
+        root.style.setProperty(k, temaTopbar[k])
+      }
+    } else {
+      for (const k of claves) {
+        root.style.removeProperty(k)
+      }
+    }
+    return () => {
+      for (const k of claves) {
+        root.style.removeProperty(k)
+      }
+    }
+  }, [temaTopbar])
+
   const logoUrl = React.useMemo(() => resolverUrlMedia(empresaActiva?.logo), [empresaActiva?.logo])
   // Se recuerda QUÉ URL falló (no un booleano): al cambiar el logo, el error deja de aplicar sin
   // resetear estado en un efecto.
@@ -755,7 +785,11 @@ export const MainLayout: React.FC = () => {
               </span>
               <ChevronRight className="hidden md:inline h-3 w-3 shrink-0 text-slate-300" />
               <div className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-800">
-                <activeInfo.Icon className="h-3.5 w-3.5 shrink-0 text-indigo-600" strokeWidth={1.75} />
+                <activeInfo.Icon
+                  className={`h-3.5 w-3.5 shrink-0 ${temaTopbar ? '' : 'text-indigo-600'}`}
+                  style={temaTopbar ? { color: temaTopbar['--tenant-dash-accent-text'] } : undefined}
+                  strokeWidth={1.75}
+                />
                 <span className="truncate" title={`${activeInfo.section} › ${activeInfo.item}`}>
                   {activeInfo.item}
                 </span>
@@ -785,7 +819,11 @@ export const MainLayout: React.FC = () => {
 
             {empresasDisponibles && empresasDisponibles.length > 0 && (
               <div className="flex items-center gap-2 rounded-lg border border-slate-200/90 bg-slate-50/70 hover:bg-slate-100/80 px-2.5 py-1.5 shadow-2xs transition-colors duration-150 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-400">
-                <Building2 className="h-3.5 w-3.5 text-indigo-600 shrink-0" strokeWidth={1.75} />
+                <Building2
+                  className={`h-3.5 w-3.5 shrink-0 ${temaTopbar ? '' : 'text-indigo-600'}`}
+                  style={temaTopbar ? { color: temaTopbar['--tenant-dash-accent-text'] } : undefined}
+                  strokeWidth={1.75}
+                />
                 <select
                   aria-label="Seleccionar empresa activa"
                   value={empresaTransicion?.id ?? empresaActiva?.id ?? ''}

@@ -43,13 +43,15 @@ export interface BadgeProps
   extends React.HTMLAttributes<HTMLDivElement>,
     VariantProps<typeof badgeVariants> {
   dot?: boolean
+  /** Activa pulso sutil solo para estados en curso en tiempo real (ej. trabajos procesando). */
+  live?: boolean
 }
 
-export function Badge({ className, variant = 'neutral', size, dot, children, ...props }: BadgeProps) {
+export function Badge({ className, variant = 'neutral', size, dot, live = false, children, ...props }: BadgeProps) {
   const dotColor = dotColorMap[variant || 'neutral'] || 'bg-slate-400'
   return (
     <div className={cn(badgeVariants({ variant, size }), className)} {...props}>
-      {dot && <span className={cn('h-1.5 w-1.5 rounded-full shrink-0 motion-safe:animate-pulse', dotColor)} />}
+      {dot && <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', live && 'motion-safe:animate-pulse', dotColor)} />}
       {children}
     </div>
   )
