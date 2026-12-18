@@ -510,8 +510,16 @@ export const TablaBandejaCapturas: React.FC<TablaBandejaCapturasProps> = ({
                     return (
                       <tr
                         key={c.id}
+                        tabIndex={0}
                         onClick={() => onAbrirCaptura(c.id)}
-                        className={`cursor-pointer transition-colors ${
+                        onKeyDown={(e) => {
+                          if ((e.target as HTMLElement).closest('button,input,a,select,textarea')) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onAbrirCaptura(c.id);
+                          }
+                        }}
+                        className={`cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
                           esActivo
                             ? 'bg-indigo-50/80'
                             : seleccionado

@@ -228,8 +228,19 @@ const TablaProductos: React.FC<{ datos: GraficosDashboardResponse; onElegir: (id
             {visibles.map((f) => {
               const negativo = esNegativo(f.margen);
               return (
-                <tr key={f.producto.id} onClick={() => onElegir(f.producto.id)} title="Ver solo este producto"
-                  className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-[color:var(--tenant-dash-accent-soft,rgba(239,246,255,0.6))]">
+                <tr
+                  key={f.producto.id}
+                  tabIndex={0}
+                  role="button"
+                  onClick={() => onElegir(f.producto.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onElegir(f.producto.id);
+                    }
+                  }}
+                  title="Ver solo este producto"
+                  className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-[color:var(--tenant-dash-accent-soft,rgba(239,246,255,0.6))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-900">
                   <td className="max-w-64 px-2 py-2">
                     <p className="truncate font-medium text-slate-800" title={f.producto.descripcion}>{f.producto.descripcion}</p>
                     <p className="font-mono text-[10px] text-slate-400">{f.producto.codigo}</p>
