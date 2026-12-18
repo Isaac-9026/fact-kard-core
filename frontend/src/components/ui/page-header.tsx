@@ -34,7 +34,13 @@ export function PageHeader({
     >
       <div className="flex items-start gap-2.5">
         {icon && (
-          <div className="h-7.5 w-7.5 rounded-lg bg-indigo-50 border border-indigo-100/80 flex items-center justify-center text-indigo-600 shrink-0 shadow-2xs mt-0.5">
+          <div
+            className="h-7.5 w-7.5 rounded-lg border border-black/5 flex items-center justify-center shrink-0 shadow-2xs mt-0.5"
+            style={{
+              backgroundColor: 'var(--tenant-dash-accent-soft, #eef2ff)',
+              color: 'var(--tenant-dash-accent-text, #4f46e5)',
+            }}
+          >
             {renderIcon()}
           </div>
         )}

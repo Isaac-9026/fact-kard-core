@@ -97,7 +97,7 @@ export function Modal({
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in"
+        className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in motion-reduce:animate-none"
         onClick={closeOnBackdrop ? () => void intentarCerrar() : undefined}
         aria-hidden="true"
       />
@@ -105,7 +105,7 @@ export function Modal({
       {/* Modal Dialog */}
       <div
         className={cn(
-          'relative w-full rounded-xl bg-white border border-slate-200 shadow-xl z-10 overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150',
+          'relative w-full rounded-xl bg-white border border-slate-200 shadow-xl z-10 overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150 motion-reduce:animate-none',
           maxWidthMap[maxWidth] || 'max-w-lg',
           className
         )}
@@ -117,7 +117,13 @@ export function Modal({
           <div className="flex items-start justify-between p-5 border-b border-slate-100 bg-slate-50/50 shrink-0">
             <div className="flex items-center gap-3">
               {icon && (
-                <div className="h-9 w-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
+                <div
+                  className="h-9 w-9 rounded-lg border border-black/5 flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--tenant-dash-accent-soft, #eef2ff)',
+                    color: 'var(--tenant-dash-accent-text, #4f46e5)',
+                  }}
+                >
                   {icon}
                 </div>
               )}
