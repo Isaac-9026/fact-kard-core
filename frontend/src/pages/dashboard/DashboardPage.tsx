@@ -17,7 +17,7 @@ import { obtenerKardexValorizado } from '../../api/reportes';
 import { obtenerIncidencias, type Incidencia } from '../../api/kardex';
 import { obtenerCierres } from '../../api/cierres';
 import { diferirCarga } from '../../utils/efectos';
-import { leerPeriodoGuardado } from '../../utils/kardexVista';
+import { guardarPeriodo, leerPeriodoGuardado } from '../../utils/kardexVista';
 import {
   SIN_DATO,
   contarPendientes,
@@ -61,6 +61,7 @@ export const DashboardPage: React.FC = () => {
   const { empresaActiva, usuario } = useAuth();
   const navigate = useNavigate();
   const [datos, setDatos] = useState<DatosDashboard>(VACIO);
+  const [periodosLista, setPeriodosLista] = useState<PeriodoDashboard[]>([]);
   const [cargando, setCargando] = useState(true);
   const [errores, setErrores] = useState<string[]>([]);
   const [recarga, setRecarga] = useState(0);
@@ -87,6 +88,7 @@ export const DashboardPage: React.FC = () => {
     ]);
     const periodo = periodos ? periodoActivo(periodos, leerPeriodoGuardado(empresaId)) : null;
 
+    setPeriodosLista(periodos ?? []);
     setDatos({
       periodo,
       valorTotal: kardex?.resumen?.saldo_final_valor ?? null,
@@ -127,10 +129,107 @@ export const DashboardPage: React.FC = () => {
     { texto: 'Formato 13.1', ruta: '/formato-13-1', icono: <FileCheck2 className="h-3.5 w-3.5" /> },
   ];
 
+  const cambiarPeriodo = (id: number) => {
+    const elegido = periodosLista.find((p) => p.id === id) ?? null;
+    setDatos((prev) => ({ ...prev, periodo: elegido }));
+    guardarPeriodo(empresaId, String(id));
+  };
+
   const temaDashboard = useMemo(
     () => generarThemingDashboard(empresaActiva?.color_tema),
     [empresaActiva?.color_tema]
   );
+
+  const tarjetaCierre = (
+    <Card className="overflow-hidden border-slate-200/90 shadow-2xs" data-testid="dashboard-cierre">
+      <CardHeader className="flex flex-col gap-3 space-y-0 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <FileCheck2 className="h-4 w-4 text-[color:var(--tenant-dash-accent-text,#2563eb)]" /> Cierre del mes {datos.periodo ? etiqueta : ''}
+          </CardTitle>
+          <CardDescription className="mt-0.5 text-xs">
+            Registro → Kardex → Incidencias → Cierre y Formato 13.1
+          </CardDescription>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="w-40">
+            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full transition-[width,background-color] duration-300 ${
+                  listos === pasos.length ? 'bg-emerald-500' : 'bg-[color:var(--tenant-dash-accent,#2563eb)]'
+                }`}
+                style={{ width: `${(listos / pasos.length) * 100}%` }}
+              />
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">{v(`${listos} de ${pasos.length} listos`)}</p>
+          </div>
+          <Button
+            size="xs"
+            variant="primary"
+            onClick={() => navigate('/cierres')}
+            data-acceso="/cierres"
+            className="h-8 bg-[color:var(--tenant-dash-accent,#2563eb)] text-xs font-semibold hover:bg-[color:var(--tenant-dash-accent-hover,#3b82f6)] active:bg-[color:var(--tenant-dash-accent-hover,#1d4ed8)]"
+          >
+            Ir a Cierres <ArrowRight className="ml-1 h-3 w-3" />
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4 p-4">
+        <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {pasos.map((paso, i) => {
+            const bloquea = paso.clave === 'incidencias' && bloqueanCierre.length > 0;
+            const rutasPaso: Record<string, string> = {
+              periodo: '/periodos',
+              kardex: '/kardex',
+              incidencias: '/incidencias',
+              cierre: '/cierres',
+            };
+            const destino = rutasPaso[paso.clave] ?? '/cierres';
+            return (
+              <li key={paso.clave}>
+                <button
+                  type="button"
+                  onClick={() => navigate(destino)}
+                  className={`group flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                    bloquea
+                      ? 'border-rose-200 bg-rose-50/60 hover:border-rose-300 hover:bg-rose-50'
+                      : paso.listo
+                      ? 'border-emerald-200 bg-emerald-50/40 hover:border-emerald-300 hover:bg-emerald-50/80'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/80'
+                  }`}
+                >
+                  {paso.listo ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : bloquea ? (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  ) : (
+                    <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-300 text-[9px] font-bold text-slate-500">{i + 1}</span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-semibold text-slate-900">{paso.titulo}</p>
+                      <ArrowRight className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                    </div>
+                    <p className={`truncate text-[11px] ${bloquea ? 'text-rose-700' : 'text-slate-500'}`}>{cargando ? '...' : paso.detalle}</p>
+                  </div>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+          {accesos.map((a) => (
+            <Button key={a.ruta} size="xs" variant="outline" onClick={() => navigate(a.ruta)} data-acceso={a.ruta}
+              className="h-8 gap-1.5 text-xs font-medium">
+              {a.icono} {a.texto}
+            </Button>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+
+  const mostrarGraficos = Boolean(empresaId && !(cargando && datos === VACIO));
 
   return (
     <div className="space-y-4" style={temaDashboard as React.CSSProperties | undefined}>
@@ -174,98 +273,20 @@ export const DashboardPage: React.FC = () => {
         </div>
       )}
 
-      {empresaId && !(cargando && datos === VACIO) && (
+      {mostrarGraficos ? (
         <Suspense fallback={<div className="h-72 animate-pulse rounded-lg border border-slate-200 bg-slate-50" />}>
-          <GraficosDashboard periodoId={datos.periodo?.id ?? null} empresaId={empresaId} recarga={recarga} />
+          <GraficosDashboard
+            periodoId={datos.periodo?.id ?? null}
+            periodos={periodosLista}
+            onCambiarPeriodo={cambiarPeriodo}
+            empresaId={empresaId!}
+            recarga={recarga}
+            seccionCierre={tarjetaCierre}
+          />
         </Suspense>
+      ) : (
+        tarjetaCierre
       )}
-
-      <Card className="overflow-hidden border-slate-200/90 shadow-2xs" data-testid="dashboard-cierre">
-        <CardHeader className="flex flex-col gap-3 space-y-0 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <FileCheck2 className="h-4 w-4 text-[color:var(--tenant-dash-accent-text,#2563eb)]" /> Cierre del mes {datos.periodo ? etiqueta : ''}
-            </CardTitle>
-            <CardDescription className="mt-0.5 text-xs">
-              Registro → Kardex → Incidencias → Cierre y Formato 13.1
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="w-40">
-              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className={`h-full rounded-full transition-[width,background-color] duration-300 ${
-                    listos === pasos.length ? 'bg-emerald-500' : 'bg-[color:var(--tenant-dash-accent,#2563eb)]'
-                  }`}
-                  style={{ width: `${(listos / pasos.length) * 100}%` }}
-                />
-              </div>
-              <p className="mt-1 text-[11px] text-slate-500">{v(`${listos} de ${pasos.length} listos`)}</p>
-            </div>
-            <Button
-              size="xs"
-              variant="primary"
-              onClick={() => navigate('/cierres')}
-              data-acceso="/cierres"
-              className="h-8 bg-[color:var(--tenant-dash-accent,#2563eb)] text-xs font-semibold hover:bg-[color:var(--tenant-dash-accent-hover,#3b82f6)] active:bg-[color:var(--tenant-dash-accent-hover,#1d4ed8)]"
-            >
-              Ir a Cierres <ArrowRight className="ml-1 h-3 w-3" />
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4 p-4">
-          <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {pasos.map((paso, i) => {
-              const bloquea = paso.clave === 'incidencias' && bloqueanCierre.length > 0;
-              const rutasPaso: Record<string, string> = {
-                periodo: '/periodos',
-                kardex: '/kardex',
-                incidencias: '/incidencias',
-                cierre: '/cierres',
-              };
-              const destino = rutasPaso[paso.clave] ?? '/cierres';
-              return (
-                <li key={paso.clave}>
-                  <button
-                    type="button"
-                    onClick={() => navigate(destino)}
-                    className={`group flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                      bloquea
-                        ? 'border-rose-200 bg-rose-50/60 hover:border-rose-300 hover:bg-rose-50'
-                        : paso.listo
-                        ? 'border-emerald-200 bg-emerald-50/40 hover:border-emerald-300 hover:bg-emerald-50/80'
-                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/80'
-                    }`}
-                  >
-                    {paso.listo ? (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                    ) : bloquea ? (
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                    ) : (
-                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-300 text-[9px] font-bold text-slate-500">{i + 1}</span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <p className="text-xs font-semibold text-slate-900">{paso.titulo}</p>
-                        <ArrowRight className="h-3 w-3 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
-                      </div>
-                      <p className={`truncate text-[11px] ${bloquea ? 'text-rose-700' : 'text-slate-500'}`}>{cargando ? '...' : paso.detalle}</p>
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-            {accesos.map((a) => (
-              <Button key={a.ruta} size="xs" variant="outline" onClick={() => navigate(a.ruta)} data-acceso={a.ruta}
-                className="h-8 gap-1.5 text-xs font-medium">
-                {a.icono} {a.texto}
-              </Button>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 };
