@@ -475,6 +475,7 @@ class DocumentoCapturaListSerializer(serializers.ModelSerializer):
             obj,
             empresa=self.context.get('empresa'),
             almacenes_activos=self.context.get('almacenes_activos'),
+            indice_bandeja=self.context.get('indice_bandeja'),
         )
 
 
@@ -519,6 +520,7 @@ class DocumentoCapturaDetailSerializer(serializers.ModelSerializer):
             obj,
             empresa=self.context.get('empresa'),
             almacenes_activos=self.context.get('almacenes_activos'),
+            indice_bandeja=self.context.get('indice_bandeja'),
         )
 
     def get_documento_estado(self, obj):
@@ -545,6 +547,11 @@ class DocumentoCapturaSubirSerializer(serializers.Serializer):
 class CapturaCampoCorregirSerializer(serializers.Serializer):
     campo_id = serializers.IntegerField(required=True)
     valor_corregido = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class CapturaLineaKardexSerializer(serializers.Serializer):
+    numero_linea = serializers.IntegerField(min_value=1, required=True)
+    omitir_kardex = serializers.BooleanField(required=True)
 
 
 class GenerarBorradorSerializer(serializers.Serializer):

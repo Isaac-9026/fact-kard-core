@@ -25,6 +25,7 @@ from apps.documentos.serializers import (
     DocumentoCapturaDetailSerializer,
     DocumentoCapturaSubirSerializer,
     CapturaCampoCorregirSerializer,
+    CapturaLineaKardexSerializer,
     GenerarBorradorSerializer,
     CapturaAprobarConfirmarSerializer,
     CapturaDescartarLoteSerializer,
@@ -45,8 +46,10 @@ from apps.documentos.uploads import (
 from apps.documentos.captura_services import (
     UMBRAL_OCR_ASINCRONO,
     aprobar_y_confirmar_lote_capturas,
+    construir_indice_origenes_bandeja,
     contar_archivos_ocr_en_lote,
     descartar_lote_capturas,
+    marcar_linea_omitir_kardex_captura,
     procesar_lote_capturas_mixto,
     procesar_subida_captura,
     procesar_lote_xml_captura,
@@ -737,7 +740,7 @@ class DocumentoCapturaListView(generics.ListAPIView):
             return DocumentoCaptura.objects.none()
         qs = (
             DocumentoCaptura.objects.filter(empresa_id=empresa_id)
-            .select_related('subido_por', 'documento', 'documento__periodo')
+            .select_related('subido_por', 'documento', 'documento__periodo', 'documento__tipo_comprobante')
             .prefetch_related('campos', 'documento__detalles')
         )
         tipo = self.request.query_params.get('tipo')
@@ -747,6 +750,21 @@ class DocumentoCapturaListView(generics.ListAPIView):
         if estado:
             qs = qs.filter(estado_proceso=estado.upper())
         return qs.order_by('-id')
+
+    def list(self, request, *args, **kwargs):
+        queryset = list(self.filter_queryset(self.get_queryset()))
+        ctx = self.get_serializer_context()
+        empresa = ctx.get('empresa')
+        if empresa is not None:
+            ctx['indice_bandeja'] = construir_indice_origenes_bandeja(queryset, empresa.ruc)
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer_class()(page, many=True, context=ctx)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer_class()(queryset, many=True, context=ctx)
+        return Response(serializer.data)
 
 
 class DocumentoCapturaDetailView(generics.RetrieveDestroyAPIView):
@@ -843,6 +861,30 @@ class CapturaCampoCorregirView(APIView):
             usuario=request.user,
         )
         return Response(CapturaCampoSerializer(campo).data, status=status.HTTP_200_OK)
+
+
+class CapturaLineaKardexView(APIView):
+    """PATCH /api/documentos/capturas/<id>/linea-kardex/ — marca/desmarca línea no inventariable."""
+    permission_classes = [TieneEmpresaActiva]
+
+    def patch(self, request, pk):
+        serializer = CapturaLineaKardexSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        captura = marcar_linea_omitir_kardex_captura(
+            captura_id=pk,
+            numero_linea=serializer.validated_data['numero_linea'],
+            omitir_kardex=serializer.validated_data['omitir_kardex'],
+            empresa_id=request.empresa_id,
+            usuario=request.user,
+        )
+        from apps.empresas.models import Empresa
+        from apps.inventario.models import Almacen
+        ctx = {
+            'empresa': Empresa.objects.filter(pk=request.empresa_id).first(),
+            'almacenes_activos': Almacen.objects.filter(empresa_id=request.empresa_id, activo=True).exists(),
+        }
+        return Response(DocumentoCapturaDetailSerializer(captura, context=ctx).data, status=status.HTTP_200_OK)
 
 
 class DocumentoCapturaGenerarBorradorView(APIView):

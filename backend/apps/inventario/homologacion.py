@@ -47,6 +47,11 @@ def solo_digitos(valor):
     return ''.join(ch for ch in str(valor or '') if ch.isdigit())
 
 
+def es_linea_omitida_kardex(campos_linea: dict) -> bool:
+    """Indica si una línea de captura fue marcada como no inventariable (servicio/gasto)."""
+    return str((campos_linea or {}).get('omitir_kardex') or '').strip().lower() in ('1', 'true', 'si', 'sí')
+
+
 def unidad_de(equivalencia):
     return normalizar_unidad(equivalencia.unidad_externa_codigo_id)
 
@@ -220,12 +225,22 @@ def homologacion_de_captura(captura):
         codigo = (campos.get('codigo_externo') or '').strip()
         descripcion = (campos.get('descripcion') or '').strip()
         unidad = (campos.get('unidad_medida') or 'NIU').strip()
+        if es_linea_omitida_kardex(campos):
+            lineas.append({
+                'linea': numero, 'codigo_externo': codigo, 'codigo_normalizado': normalizar_texto(codigo),
+                'descripcion': descripcion, 'unidad': unidad, 'unidad_normalizada': normalizar_unidad(unidad),
+                'criterio': None, 'estado': 'NO_INVENTARIABLE', 'omitir_kardex': True,
+                'motivo': 'Línea marcada como no inventariable (servicio/gasto): no mueve Kardex.',
+                'equivalencia_id': None, 'producto_id': None, 'producto_codigo': None,
+                'producto_unidad_id': None, 'factor_conversion': '1',
+            })
+            continue
         r = homologar_linea(empresa_id=captura.empresa_id, clase=clase, tercero=tercero, codigo=codigo,
                             descripcion=descripcion, unidad=unidad, candidatas=candidatas)
         lineas.append({
             'linea': numero, 'codigo_externo': codigo, 'codigo_normalizado': normalizar_texto(codigo),
             'descripcion': descripcion, 'unidad': unidad, 'unidad_normalizada': normalizar_unidad(unidad),
-            'criterio': r['criterio'], 'estado': r['estado'], 'motivo': r['motivo'],
+            'criterio': r['criterio'], 'estado': r['estado'], 'omitir_kardex': False, 'motivo': r['motivo'],
             'equivalencia_id': r['equivalencia'].id if r['equivalencia'] else None,
             'producto_id': r['producto'].id if r['producto'] else None,
             'producto_codigo': r['producto'].codigo_interno if r['producto'] else None,
@@ -240,7 +255,7 @@ def homologacion_de_captura(captura):
             'razon_social': tercero.razon_social if tercero else None,
         },
         'lineas': lineas,
-        'pendientes_homologacion': sum(1 for x in lineas if x['estado'] != 'HOMOLOGADA'),
+        'pendientes_homologacion': sum(1 for x in lineas if x['estado'] == 'PENDIENTE'),
     }
 
 

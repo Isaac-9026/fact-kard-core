@@ -181,3 +181,82 @@ export const obtenerRegistro = async (clase: 'COMPRA' | 'VENTA', periodo_id: num
   (await apiClient.get<RegistroComercial>(rutaRegistro(clase), { params: limpiar({ periodo_id, estado }) })).data;
 export const descargarRegistroExcel = async (clase: 'COMPRA' | 'VENTA', periodo_id: number | string, estado?: string): Promise<Blob> =>
   (await apiClient.get<Blob>(`${rutaRegistro(clase)}excel/`, { params: limpiar({ periodo_id, estado }), responseType: 'blob' })).data;
+
+// Conciliador SIRE (RCE / RVIE)
+export type EstadoConciliacionSire =
+  | 'COINCIDE'
+  | 'FALTANTE_EN_FACTKARD'
+  | 'BORRADOR_SIN_CONFIRMAR'
+  | 'CON_DIFERENCIA'
+  | 'SOLO_EN_FACTKARD';
+
+export interface FilaConciliacionSire {
+  estado_conciliacion: EstadoConciliacionSire;
+  tipo_comprobante: string;
+  serie: string;
+  numero: string;
+  comprobante: string;
+  fecha_emision: string;
+  tercero_documento: string;
+  tercero_nombre: string;
+  moneda: string;
+  total_sire: string | null;
+  total_factkard: string | null;
+  diferencia: string | null;
+  estado_factkard: string | null;
+  documento_id: number | null;
+  observacion: string;
+}
+
+export interface ResumenConciliacionSire {
+  total_sire: number;
+  total_factkard: number;
+  coincide: number;
+  faltante_en_factkard: number;
+  borrador_sin_confirmar: number;
+  con_diferencia: number;
+  solo_en_factkard: number;
+  porcentaje_completitud: string;
+  totales_por_moneda: Record<string, { sire: string; factkard: string; diferencia: string }>;
+}
+
+export interface ResultadoConciliacionSire {
+  clase: 'COMPRA' | 'VENTA';
+  registro_sire: 'RCE' | 'RVIE';
+  periodo: { id: number; anio: number; mes: number };
+  empresa: { ruc: string; razon_social: string };
+  resumen: ResumenConciliacionSire;
+  advertencias: string[];
+  filas: FilaConciliacionSire[];
+}
+
+export const conciliarConSire = async (
+  clase: 'COMPRA' | 'VENTA',
+  periodo_id: number | string,
+  archivo: File,
+): Promise<ResultadoConciliacionSire> => {
+  const formData = new FormData();
+  formData.append('clase', clase);
+  formData.append('periodo_id', String(periodo_id));
+  formData.append('archivo', archivo);
+  const res = await apiClient.post<ResultadoConciliacionSire>('/reportes/sire/conciliar/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data;
+};
+
+export const descargarConciliacionSireExcel = async (
+  clase: 'COMPRA' | 'VENTA',
+  periodo_id: number | string,
+  archivo: File,
+): Promise<Blob> => {
+  const formData = new FormData();
+  formData.append('clase', clase);
+  formData.append('periodo_id', String(periodo_id));
+  formData.append('archivo', archivo);
+  const res = await apiClient.post<Blob>('/reportes/sire/conciliar/excel/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    responseType: 'blob',
+  });
+  return res.data;
+};

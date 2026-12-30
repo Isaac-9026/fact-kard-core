@@ -24,6 +24,10 @@ export type SemaforoCaptura =
 export interface EstadoOperativoCaptura {
   semaforo: SemaforoCaptura;
   puede_confirmar: boolean;
+  puede_confirmar_en_lote?: boolean;
+  origen_en_bandeja_id?: number | null;
+  espera_origen_en_bandeja?: boolean;
+  aviso_origen_bandeja?: string | null;
   pendientes_homologacion: number;
   motivos: string[];
   resumen: {
@@ -66,7 +70,8 @@ export interface LineaHomologacion {
   unidad: string;
   unidad_normalizada: string;
   criterio: 'codigo' | 'descripcion' | null;
-  estado: 'HOMOLOGADA' | 'PENDIENTE';
+  estado: 'HOMOLOGADA' | 'PENDIENTE' | 'NO_INVENTARIABLE';
+  omitir_kardex?: boolean;
   motivo: string;
   equivalencia_id: number | null;
   producto_id: number | null;
@@ -420,6 +425,7 @@ export interface RespuestaAprobarConfirmar {
   total_solicitados: number;
   confirmados: number;
   errores: number;
+  orden_ejecucion?: number[];
   resultados: ItemResultadoAprobarConfirmar[];
 }
 
@@ -500,6 +506,24 @@ export const aprobarYConfirmarCapturas = async (
     captura_ids: capturaIds,
     almacen_id: almacenId ?? null,
   });
+  return response.data;
+};
+
+/**
+ * Marca o desmarca una línea de captura como no inventariable (servicio/gasto).
+ */
+export const marcarLineaKardexCaptura = async (
+  capturaId: number,
+  numeroLinea: number,
+  omitirKardex: boolean
+): Promise<DocumentoCaptura> => {
+  const response = await apiClient.patch<DocumentoCaptura>(
+    `/documentos/capturas/${capturaId}/linea-kardex/`,
+    {
+      numero_linea: numeroLinea,
+      omitir_kardex: omitirKardex,
+    }
+  );
   return response.data;
 };
 

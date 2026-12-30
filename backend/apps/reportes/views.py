@@ -1,5 +1,6 @@
 from datetime import datetime
 from django.http import HttpResponse
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.views import APIView
 from rest_framework.response import Response
 
@@ -233,3 +234,34 @@ class DashboardGraficosView(APIView):
             meses=entero_param(params, 'meses') or 6,
             producto_id=entero_param(params, 'producto_id'),
         ))
+
+
+class SireConciliacionView(APIView):
+    """
+    POST /api/reportes/sire/conciliar/ (multipart: archivo, clase=COMPRA|VENTA, periodo_id).
+    Cruza la propuesta SIRE (RCE/RVIE) contra los comprobantes de la empresa activa en solo lectura.
+    """
+    authentication_classes = (UsuarioTokenAuthentication,)
+    permission_classes = (TieneEmpresaActiva,)
+    parser_classes = (MultiPartParser, FormParser)
+    excel = False
+
+    def post(self, request):
+        from apps.reportes.sire_conciliacion import (
+            conciliar_con_sire, exportar_conciliacion_sire_excel, nombre_archivo_conciliacion_sire,
+        )
+        resultado = conciliar_con_sire(
+            empresa_id=request.empresa_id,
+            periodo_id=entero_param(request.data, 'periodo_id', 'periodo', requerido=True),
+            clase=request.data.get('clase'),
+            archivo=request.FILES.get('archivo'),
+        )
+        if not self.excel:
+            return Response(resultado)
+        buffer = exportar_conciliacion_sire_excel(resultado)
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = f'attachment; filename="{nombre_archivo_conciliacion_sire(resultado)}"'
+        return response

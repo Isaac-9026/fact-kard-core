@@ -513,3 +513,254 @@ class CapturaMasivaYConfirmacionKardexTests(Bloque2Fixture, TestCase):
         )
         parsed_ref = parsear_xml_ubl(xml_solo_ref)
         self.assertEqual(parsed_ref['detalles'][0]['precio_unitario'], Decimal('169.92000000'))
+
+    def test_confirmacion_lote_ordena_compras_ventas_notas_y_resuelve_origen(self):
+        # 1) Compra F401-0001 (10 und a 10.00), 2) Venta F401-0002 (2 und del producto interno),
+        # 3) Nota de crédito FC41-0001 por devolución parcial (3 und) que referencia F401-0001.
+        xml_compra = self._crear_xml(
+            serie='F401', numero='0001', codigo='P-LOTE-1', cantidad='10', precio='10.00', fecha='2026-01-08',
+        )
+        xml_venta = construir_xml_ubl(
+            tipo='01', serie='F401', numero='0002', fecha='2026-01-09', moneda='PEN',
+            emisor=self.empresa.ruc, emisor_nombre=self.empresa.razon_social,
+            receptor='20777000222', receptor_nombre='CLIENTE LOTE SAC',
+            lineas=[{'codigo': self.producto.codigo_interno, 'descripcion': self.producto.descripcion, 'cantidad': '2', 'precio': '15.00'}],
+        )
+        xml_nc = construir_xml_ubl(
+            tipo='07', serie='FC41', numero='0001', fecha='2026-01-10', moneda='PEN',
+            emisor=RUC_PROV_A, emisor_nombre='PROVEEDOR MASIVO SAC',
+            receptor=self.empresa.ruc, receptor_nombre=self.empresa.razon_social,
+            motivo='06', referencia='F401-0001',
+            lineas=[{'codigo': 'P-LOTE-1', 'descripcion': 'PRODUCTO PRUEBA', 'cantidad': '3', 'precio': '10.00'}],
+        )
+
+        resp_sub = self.client.post(
+            reverse('documento-captura-subir-lote'),
+            {
+                'archivos': [
+                    SimpleUploadedFile('nc.xml', xml_nc.encode(), content_type='application/xml'),
+                    SimpleUploadedFile('venta.xml', xml_venta.encode(), content_type='application/xml'),
+                    SimpleUploadedFile('compra.xml', xml_compra.encode(), content_type='application/xml'),
+                ]
+            },
+            format='multipart',
+            **self.headers,
+        )
+        self.assertEqual(resp_sub.status_code, 201, resp_sub.data)
+
+        caps = {
+            r['estado_operativo']['resumen']['serie_numero']: r
+            for r in self.client.get(reverse('documento-captura-list'), **self.headers).data
+        }
+        cap_compra = caps['F401-1'] if 'F401-1' in caps else caps['F401-0001']
+        cap_venta = caps['F401-2'] if 'F401-2' in caps else caps['F401-0002']
+        cap_nc = caps['FC41-1'] if 'FC41-1' in caps else caps['FC41-0001']
+
+        # Homologar código de proveedor P-LOTE-1
+        self._homologar(cap_compra['id'], codigo='P-LOTE-1')
+
+        # Al listar bandeja, la NC detecta que su origen está pendiente en bandeja y es confirmable en lote.
+        caps_post = {
+            r['id']: r
+            for r in self.client.get(reverse('documento-captura-list'), **self.headers).data
+        }
+        op_nc = caps_post[cap_nc['id']]['estado_operativo']
+        self.assertEqual(op_nc['semaforo'], 'LISTO_PARA_CONFIRMAR')
+        self.assertTrue(op_nc['espera_origen_en_bandeja'])
+        self.assertEqual(op_nc['origen_en_bandeja_id'], cap_compra['id'])
+        self.assertTrue(op_nc['puede_confirmar_en_lote'])
+        self.assertFalse(op_nc['puede_confirmar'])
+
+        # Enviar en orden INVERSO: [NC, Venta, Compra] -> debe ejecutarse [Compra, Venta, NC]
+        resp_conf = self.client.post(
+            reverse('documento-captura-aprobar-confirmar'),
+            {
+                'captura_ids': [cap_nc['id'], cap_venta['id'], cap_compra['id']],
+                'almacen_id': self.almacen.id,
+            },
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(resp_conf.status_code, 200, resp_conf.data)
+        self.assertEqual(resp_conf.data['confirmados'], 3, resp_conf.data)
+        self.assertEqual(resp_conf.data['errores'], 0, resp_conf.data)
+        self.assertEqual(
+            resp_conf.data['orden_ejecucion'],
+            [cap_compra['id'], cap_venta['id'], cap_nc['id']],
+        )
+
+        # Verificar enlace de documento_origen y stock final (10 - 2 - 3 = 5)
+        doc_compra = Documento.objects.get(id=DocumentoCaptura.objects.get(pk=cap_compra['id']).documento_id)
+        doc_nc = Documento.objects.get(id=DocumentoCaptura.objects.get(pk=cap_nc['id']).documento_id)
+        self.assertEqual(doc_nc.documento_origen_id, doc_compra.id)
+        self.assertEqual(doc_nc.estado, 'CONFIRMADO')
+        saldo = SaldoCppActual.objects.get(empresa=self.empresa, producto=self.producto)
+        self.assertEqual(saldo.cantidad_total, Decimal('5.00000000'))
+
+    def test_revinculacion_borrador_nota_al_confirmar_lote_con_origen(self):
+        xml_compra = self._crear_xml(
+            serie='F402', numero='0001', codigo='P-LOTE-2', cantidad='8', precio='10.00', fecha='2026-01-11',
+        )
+        xml_nc = construir_xml_ubl(
+            tipo='07', serie='FC42', numero='0001', fecha='2026-01-12', moneda='PEN',
+            emisor=RUC_PROV_A, emisor_nombre='PROVEEDOR MASIVO SAC',
+            receptor=self.empresa.ruc, receptor_nombre=self.empresa.razon_social,
+            motivo='06', referencia='F402-0001',
+            lineas=[{'codigo': 'P-LOTE-2', 'descripcion': 'PRODUCTO PRUEBA', 'cantidad': '2', 'precio': '10.00'}],
+        )
+        r_comp = self.client.post(
+            reverse('documento-captura-subir'),
+            {'archivo': SimpleUploadedFile('c.xml', xml_compra.encode(), content_type='application/xml'), 'tipo': 'XML'},
+            format='multipart',
+            **self.headers,
+        )
+        r_nc = self.client.post(
+            reverse('documento-captura-subir'),
+            {'archivo': SimpleUploadedFile('nc.xml', xml_nc.encode(), content_type='application/xml'), 'tipo': 'XML'},
+            format='multipart',
+            **self.headers,
+        )
+        self.assertEqual(r_comp.status_code, 201)
+        self.assertEqual(r_nc.status_code, 201)
+        self._homologar(r_comp.data['id'], codigo='P-LOTE-2')
+
+        # Generar primero el borrador de la NC sin origen todavía
+        r_borr = self.client.post(
+            reverse('documento-captura-generar-borrador', args=[r_nc.data['id']]),
+            {'almacen_id': self.almacen.id},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(r_borr.status_code, 201, r_borr.data)
+        doc_nc_prev = Documento.objects.get(pk=r_borr.data['documento_id'])
+        self.assertIsNone(doc_nc_prev.documento_origen_id)
+        self.assertTrue(
+            Incidencia.objects.filter(
+                empresa=self.empresa, documento=doc_nc_prev, tipo='DOCUMENTO_ORIGEN_PENDIENTE', estado='PENDIENTE'
+            ).exists()
+        )
+
+        # Confirmar lote [NC, Compra] -> la NC re-vincula origen + detalle_origen y resuelve incidencia
+        r_conf = self.client.post(
+            reverse('documento-captura-aprobar-confirmar'),
+            {'captura_ids': [r_nc.data['id'], r_comp.data['id']], 'almacen_id': self.almacen.id},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(r_conf.status_code, 200, r_conf.data)
+        self.assertEqual(r_conf.data['confirmados'], 2, r_conf.data)
+        doc_nc_prev.refresh_from_db()
+        doc_comp = Documento.objects.get(pk=DocumentoCaptura.objects.get(pk=r_comp.data['id']).documento_id)
+        self.assertEqual(doc_nc_prev.documento_origen_id, doc_comp.id)
+        self.assertEqual(doc_nc_prev.estado, 'CONFIRMADO')
+        self.assertFalse(
+            Incidencia.objects.filter(
+                empresa=self.empresa, documento=doc_nc_prev, tipo='DOCUMENTO_ORIGEN_PENDIENTE', estado='PENDIENTE'
+            ).exists()
+        )
+        saldo = SaldoCppActual.objects.get(empresa=self.empresa, producto=self.producto)
+        self.assertEqual(saldo.cantidad_total, Decimal('6.00000000'))
+
+    def test_marcar_linea_no_inventariable_en_factura_mixta_y_bloqueo_todas_omitidas(self):
+        xml_mixto = construir_xml_ubl(
+            tipo='01', serie='F501', numero='0001', fecha='2026-01-15', moneda='PEN',
+            emisor=RUC_PROV_A, emisor_nombre='PROVEEDOR MIXTO SAC',
+            receptor=self.empresa.ruc, receptor_nombre=self.empresa.razon_social,
+            lineas=[
+                {'codigo': 'MERC-01', 'descripcion': 'MERCADERIA PRINCIPAL', 'cantidad': '5', 'precio': '20.00'},
+                {'codigo': 'SERV-FLETE', 'descripcion': 'SERVICIO DE FLETE', 'cantidad': '1', 'precio': '30.00'},
+            ],
+        )
+        r_sub = self.client.post(
+            reverse('documento-captura-subir'),
+            {'archivo': SimpleUploadedFile('mixta.xml', xml_mixto.encode(), content_type='application/xml'), 'tipo': 'XML'},
+            format='multipart',
+            **self.headers,
+        )
+        self.assertEqual(r_sub.status_code, 201, r_sub.data)
+        cid = r_sub.data['id']
+        self._homologar(cid, codigo='MERC-01')
+
+        # Inicialmente falta homologar la línea 2 (flete)
+        det_antes = self.client.get(reverse('documento-captura-detail', args=[cid]), **self.headers).data
+        self.assertEqual(det_antes['estado_operativo']['semaforo'], 'PENDIENTE_HOMOLOGACION')
+        self.assertEqual(det_antes['estado_operativo']['pendientes_homologacion'], 1)
+
+        # Aislamiento multiempresa en endpoint linea-kardex
+        r_ajena = self.client.patch(
+            reverse('documento-captura-linea-kardex', args=[cid]),
+            {'numero_linea': 2, 'omitir_kardex': True},
+            format='json',
+            **self.headers_otra,
+        )
+        self.assertEqual(r_ajena.status_code, 400)
+
+        # Marcar línea 2 como no inventariable
+        r_omit = self.client.patch(
+            reverse('documento-captura-linea-kardex', args=[cid]),
+            {'numero_linea': 2, 'omitir_kardex': True},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(r_omit.status_code, 200, r_omit.data)
+        self.assertEqual(r_omit.data['estado_operativo']['semaforo'], 'LISTO_PARA_CONFIRMAR')
+        self.assertTrue(r_omit.data['estado_operativo']['puede_confirmar'])
+        self.assertEqual(r_omit.data['homologacion']['pendientes_homologacion'], 0)
+        lineas_h = {l['linea']: l for l in r_omit.data['homologacion']['lineas']}
+        self.assertEqual(lineas_h[2]['estado'], 'NO_INVENTARIABLE')
+        self.assertTrue(lineas_h[2]['omitir_kardex'])
+
+        # Si se marcan TODAS las líneas como no inventariables, bloquea confirmación
+        r_all = self.client.patch(
+            reverse('documento-captura-linea-kardex', args=[cid]),
+            {'numero_linea': 1, 'omitir_kardex': True},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(r_all.status_code, 200)
+        self.assertEqual(r_all.data['estado_operativo']['semaforo'], 'REQUIERE_CORRECCION')
+        self.assertFalse(r_all.data['estado_operativo']['puede_confirmar'])
+        r_conf_block = self.client.post(
+            reverse('documento-captura-aprobar-confirmar'),
+            {'captura_ids': [cid], 'almacen_id': self.almacen.id},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(r_conf_block.data['errores'], 1)
+        self.assertEqual(r_conf_block.data['confirmados'], 0)
+
+        # Restaurar línea 1 y confirmar factura mixta
+        r_rest = self.client.patch(
+            reverse('documento-captura-linea-kardex', args=[cid]),
+            {'numero_linea': 1, 'omitir_kardex': False},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(r_rest.data['estado_operativo']['semaforo'], 'LISTO_PARA_CONFIRMAR')
+
+        r_conf = self.client.post(
+            reverse('documento-captura-aprobar-confirmar'),
+            {'captura_ids': [cid], 'almacen_id': self.almacen.id},
+            format='json',
+            **self.headers,
+        )
+        self.assertEqual(r_conf.status_code, 200, r_conf.data)
+        self.assertEqual(r_conf.data['confirmados'], 1, r_conf.data)
+
+        doc = Documento.objects.get(pk=r_conf.data['resultados'][0]['documento_id'])
+        # Total completo preservado: (100 + 30) * 1.18 = 153.40
+        self.assertEqual(doc.total, Decimal('153.40000000'))
+        detalles = {d.linea: d for d in doc.detalles.all()}
+        self.assertTrue(detalles[1].afecta_kardex_aplicado)
+        self.assertEqual(detalles[1].producto_id, self.producto.id)
+        self.assertFalse(detalles[2].afecta_kardex_aplicado)
+        self.assertIsNone(detalles[2].producto_id)
+        self.assertIsNone(detalles[2].costo_unitario_pen)
+        self.assertEqual(Movimiento.objects.filter(empresa=self.empresa, documento_detalle__documento=doc).count(), 1)
+        self.assertTrue(
+            Auditoria.objects.filter(
+                empresa_id=self.empresa.id,
+                accion='MARCAR_LINEA_NO_INVENTARIABLE',
+                registro_id=cid,
+            ).exists()
+        )
