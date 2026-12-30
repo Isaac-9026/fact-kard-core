@@ -1,7 +1,7 @@
 from django.urls import path
 from apps.reportes.views import (
     CostoVentasAnualView, CostoVentasView, DashboardGraficosView, Formato131ExcelView, Formato131View, KardexExcelExportView,
-    KardexReportView, PilotoComparadorView, RegistroComercialView,
+    KardexReportView, PilotoComparadorView, RegistroComercialView, SireConciliacionView,
 )
 
 urlpatterns = [
@@ -17,4 +17,6 @@ urlpatterns = [
     path('costo-ventas/anual/', CostoVentasAnualView.as_view(), name='costo-ventas-anual'),
     path('dashboard-graficos/', DashboardGraficosView.as_view(), name='dashboard-graficos'),
     path('piloto-comparador/', PilotoComparadorView.as_view(), name='piloto-comparador'),
+    path('sire/conciliar/', SireConciliacionView.as_view(), name='sire-conciliar'),
+    path('sire/conciliar/excel/', SireConciliacionView.as_view(excel=True), name='sire-conciliar-excel'),
 ]
