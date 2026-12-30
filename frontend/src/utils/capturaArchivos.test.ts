@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   CAPTURA_MAX_BYTES, DESCRIPCION_TIPO_CAPTURA, PASOS_CAPTURA, acceptCaptura, acceptCapturaLoteMixto,
   contarPorSemaforo, esCapturaDescartable, esTrabajoCapturaActivo, filtrarCapturasBandeja, formatearTamanoKB,
-  formatosVisibles, nombreArchivoCaptura, pasoActualCaptura, resumirColaLoteMixto, tipoSugerido,
-  validarArchivoCaptura, validarArchivoLoteMixto,
+  formatosVisibles, idsConfirmablesEnSeleccion, idsListosParaLote, nombreArchivoCaptura, pasoActualCaptura,
+  resumirColaLoteMixto, tipoSugerido, validarArchivoCaptura, validarArchivoLoteMixto,
 } from './capturaArchivos.ts';
 
 test('formatos visibles y accept iguales a los del backend (uploads.PERMITIDOS)', () => {
@@ -176,4 +176,54 @@ test('pre-flight cuota IA, filtrado avanzado, ordenamiento y nombre limpio de ar
     filtrarCapturasBandeja(caps, 'TODOS', '', { soloIds: new Set([1, 3]) }).map((x) => x.id),
     [1, 3]
   );
+});
+
+test('idsListosParaLote e idsConfirmablesEnSeleccion incluyen notas junto a su comprobante de origen', () => {
+  const caps = [
+    {
+      id: 10,
+      tipo: 'XML',
+      estado_operativo: {
+        semaforo: 'LISTO_PARA_CONFIRMAR' as const,
+        puede_confirmar: true,
+        puede_confirmar_en_lote: true,
+      },
+    },
+    {
+      id: 11,
+      tipo: 'XML',
+      estado_operativo: {
+        semaforo: 'LISTO_PARA_CONFIRMAR' as const,
+        puede_confirmar: false,
+        puede_confirmar_en_lote: true,
+        espera_origen_en_bandeja: true,
+        origen_en_bandeja_id: 10,
+      },
+    },
+    {
+      id: 12,
+      tipo: 'XML',
+      estado_operativo: {
+        semaforo: 'LISTO_PARA_CONFIRMAR' as const,
+        puede_confirmar: false,
+        puede_confirmar_en_lote: true,
+        espera_origen_en_bandeja: true,
+        origen_en_bandeja_id: 99, // origen no está listo
+      },
+    },
+    {
+      id: 99,
+      tipo: 'XML',
+      estado_operativo: {
+        semaforo: 'PENDIENTE_HOMOLOGACION' as const,
+        puede_confirmar: false,
+        puede_confirmar_en_lote: false,
+      },
+    },
+  ];
+
+  assert.deepEqual(idsListosParaLote(caps), [10, 11]);
+  assert.deepEqual(idsConfirmablesEnSeleccion(caps, [11]), []);
+  assert.deepEqual(idsConfirmablesEnSeleccion(caps, [11, 10]), [11, 10]);
+  assert.deepEqual(idsConfirmablesEnSeleccion(caps, [10, 11, 12, 99]), [10, 11]);
 });

@@ -28,6 +28,7 @@ from apps.documentos.views import (
     DocumentoCapturaDetailView,
     DocumentoCapturaArchivoView,
     CapturaCampoCorregirView,
+    CapturaLineaKardexView,
     DocumentoCapturaGenerarBorradorView,
     SerieComprobanteListCreateView,
     SerieComprobanteDetailView,
@@ -76,6 +77,7 @@ urlpatterns = [
     path('capturas/<int:pk>/', DocumentoCapturaDetailView.as_view(), name='documento-captura-detail'),
     path('capturas/<int:pk>/archivo/', DocumentoCapturaArchivoView.as_view(), name='documento-captura-archivo'),
     path('capturas/<int:pk>/corregir-campo/', CapturaCampoCorregirView.as_view(), name='captura-campo-corregir'),
+    path('capturas/<int:pk>/linea-kardex/', CapturaLineaKardexView.as_view(), name='documento-captura-linea-kardex'),
     path('capturas/<int:pk>/generar-borrador/', DocumentoCapturaGenerarBorradorView.as_view(), name='documento-captura-generar-borrador'),
     # Bloque 16
     path('series/', SerieComprobanteListCreateView.as_view(), name='serie-comprobante-list-create'),

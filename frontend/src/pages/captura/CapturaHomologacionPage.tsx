@@ -391,7 +391,7 @@ export const CapturaHomologacionPage: React.FC = () => {
     const msg =
       ids.length === 1
         ? '¿Aprobar revisión y confirmar este comprobante directamente en el Kardex Valorizado?'
-        : `¿Aprobar revisión y confirmar ${ids.length} comprobantes directamente en el Kardex Valorizado?`;
+        : `¿Aprobar revisión y confirmar ${ids.length} comprobantes en el Kardex Valorizado? Se ordenarán automáticamente (Compras → Ventas → NC/ND) para vincular comprobantes de origen dentro del mismo lote.`;
     const ok = await confirmar({
       titulo: 'Confirmar en Kardex Valorizado',
       descripcion: msg,

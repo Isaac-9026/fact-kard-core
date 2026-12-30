@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
+from django.db.models import Case, Q, When
 from rest_framework.exceptions import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,9 @@ from apps.documentos.models import Documento, DocumentoCaptura, DocumentoDetalle
 from apps.empresas.models import Empresa
 from apps.empresas.periodos import parsear_fecha_calendario, periodo_abierto_para_fecha
 from apps.inventario.documentos_identidad import es_ruc_valido
-from apps.inventario.homologacion import homologar_linea, tercero_por_documento, valores_captura
+from apps.inventario.homologacion import (
+    es_linea_omitida_kardex, homologar_linea, solo_digitos, tercero_por_documento, valores_captura,
+)
 from apps.inventario.models import Almacen
 from apps.kardex.models import Incidencia
 
@@ -1426,7 +1429,10 @@ def generar_borrador_desde_captura(
                 numero_normalizado=ref_num,
             ).exclude(tipo_comprobante__es_nota=True).exclude(
                 estado='ANULADO', importacion_lote__isnull=False,
-            ).order_by('id').first()
+            ).order_by(
+                Case(When(estado='CONFIRMADO', then=0), default=1),
+                'id',
+            ).first()
 
     # 4. Fecha de emisión (CON-001): debe ser válida; nunca se reemplaza por "hoy".
     fecha_emision = parsear_fecha_calendario(cabecera.get('fecha_emision'), campo='fecha_emision')
@@ -1511,6 +1517,13 @@ def generar_borrador_desde_captura(
         raise ValidationError({'almacen': 'La empresa no cuenta con un almacén activo disponible.'})
 
     # 9. Tipo de operación: ya resuelto por la clasificación (sin tipos "parecidos").
+    if detalles and all(es_linea_omitida_kardex(lf) for lf in detalles.values()):
+        raise ValidationError({
+            'detalles': (
+                'Todas las líneas están marcadas como no inventariables (no mueven Kardex). '
+                'Descarte la captura o incluya al menos una línea inventariable.'
+            )
+        })
 
     # 10. Crear Documento en BORRADOR estricto
     documento = Documento.objects.create(
@@ -1592,15 +1605,34 @@ def generar_borrador_desde_captura(
 
         # Homologación con la regla canónica (apps.inventario.homologacion): la misma que la
         # vista previa de la captura. Compra: equivalencia del proveedor; venta: código interno.
-        resultado = homologar_linea(
-            empresa_id=empresa_id, clase=clase, tercero=tercero, codigo=cod_ext, descripcion=desc_ext, unidad=und_ext,
-        )
-        motivo_homologacion = resultado['motivo']
-        tiene_homologacion = resultado['estado'] == 'HOMOLOGADA'
-        prod = resultado['producto']
-        prod_und = resultado['producto_unidad']
-        factor = resultado['factor'] if tiene_homologacion else DECIMAL_UNO
-        cant_base = (cant * factor).quantize(Q8, rounding=ROUND_HALF_UP) if tiene_homologacion else cant
+        omitir_kardex = es_linea_omitida_kardex(line_fields)
+        if omitir_kardex:
+            resultado = {
+                'estado': 'NO_INVENTARIABLE',
+                'motivo': 'no inventariable',
+                'producto': None,
+                'producto_unidad': None,
+                'equivalencia': None,
+                'factor': DECIMAL_UNO,
+            }
+            motivo_homologacion = 'no inventariable'
+            tiene_homologacion = False
+            prod = None
+            prod_und = None
+            factor = DECIMAL_UNO
+            cant_base = cant
+            afecta_kardex_linea = False
+        else:
+            resultado = homologar_linea(
+                empresa_id=empresa_id, clase=clase, tercero=tercero, codigo=cod_ext, descripcion=desc_ext, unidad=und_ext,
+            )
+            motivo_homologacion = resultado['motivo']
+            tiene_homologacion = resultado['estado'] == 'HOMOLOGADA'
+            prod = resultado['producto']
+            prod_und = resultado['producto_unidad']
+            factor = resultado['factor'] if tiene_homologacion else DECIMAL_UNO
+            cant_base = (cant * factor).quantize(Q8, rounding=ROUND_HALF_UP) if tiene_homologacion else cant
+            afecta_kardex_linea = bool(tipo_op.afecta_kardex)
 
         # Bloque 3: afectación e IGV de la línea. XML: los del comprobante, validados igual
         # que en el registro manual. OCR (sin esos datos): gravado al 18 %, como antes.
@@ -1646,9 +1678,9 @@ def generar_borrador_desde_captura(
         else:
             costo_linea_pen = costo_linea_doc
 
-        if clase != 'COMPRA':
-            # Venta: el costo lo asigna el motor (CPP o costo del movimiento origen),
-            # nunca el precio de venta del comprobante.
+        if clase != 'COMPRA' or omitir_kardex:
+            # Venta: el costo lo asigna el motor (CPP o costo del movimiento origen).
+            # Línea no inventariable (servicio/gasto): no genera movimiento ni costo unitario en Kardex.
             costo_unitario_pen = None
         elif cant_base > DECIMAL_CERO:
             costo_unitario_pen = (costo_linea_pen / cant_base).quantize(Q8, rounding=ROUND_HALF_UP)
@@ -1657,7 +1689,7 @@ def generar_borrador_desde_captura(
 
         # Devolución física: vincular la línea del documento de origen cuando es inequívoca.
         detalle_origen = None
-        if documento_origen is not None and prod is not None and tipo_op.naturaleza in ('ENTRADA', 'SALIDA'):
+        if not omitir_kardex and documento_origen is not None and prod is not None and tipo_op.naturaleza in ('ENTRADA', 'SALIDA'):
             candidatas = list(documento_origen.detalles.filter(producto=prod)[:2])
             if len(candidatas) == 1:
                 detalle_origen = candidatas[0]
@@ -1669,7 +1701,7 @@ def generar_borrador_desde_captura(
             producto_unidad=prod_und,
             almacen=almacen,
             tipo_operacion=tipo_op,
-            afecta_kardex_aplicado=tipo_op.afecta_kardex,
+            afecta_kardex_aplicado=afecta_kardex_linea,
             equivalencia=resultado["equivalencia"],
             descripcion_original=desc_ext or (prod.descripcion if prod else f'Ítem {index}'),
             cantidad_original=cant,
@@ -1685,7 +1717,7 @@ def generar_borrador_desde_captura(
             detalle_origen=detalle_origen,
         )
 
-        if (tipo_comp.es_nota and documento_origen is not None and prod is not None
+        if (not omitir_kardex and tipo_comp.es_nota and documento_origen is not None and prod is not None
                 and tipo_op.naturaleza in ('ENTRADA', 'SALIDA') and detalle_origen is None):
             inc_det = Incidencia.objects.create(
                 empresa_id=empresa_id, periodo=periodo, documento=documento, documento_detalle=det,
@@ -1700,7 +1732,7 @@ def generar_borrador_desde_captura(
             )
             incidencias_creadas.append({'incidencia_id': inc_det.id, 'tipo': 'DETALLE_ORIGEN_PENDIENTE', 'linea': det.linea})
 
-        if not tiene_homologacion:
+        if not omitir_kardex and not tiene_homologacion:
             # Regla: Registrar Incidencia bloqueante 'PRODUCTO_SIN_HOMOLOGAR'
             inc = Incidencia.objects.create(
                 empresa_id=empresa_id,
@@ -2071,21 +2103,34 @@ def _parse_dec_captura(val: Any, default: Decimal = DECIMAL_CERO) -> Decimal:
         return default
 
 
+def _parsear_ref_comprobante(ref_doc: str) -> Optional[Tuple[str, str]]:
+    from apps.documentos.services import normalizar_numero, normalizar_serie
+
+    ref_limpia = (ref_doc or '').strip()
+    if not ref_limpia:
+        return None
+    if '-' in ref_limpia:
+        partes_ref = ref_limpia.split('-', 1)
+        ref_serie = normalizar_serie(partes_ref[0])
+        ref_num = normalizar_numero(partes_ref[1])
+    elif len(ref_limpia) > 4:
+        ref_serie = normalizar_serie(ref_limpia[:4])
+        ref_num = normalizar_numero(ref_limpia[4:])
+    else:
+        return None
+    if not ref_serie or not ref_num:
+        return None
+    return ref_serie, ref_num
+
+
 def _resolver_nota_origen_captura(
     *, empresa_id: int, clase: str, ruc_emisor: str, cabecera: Dict[str, str],
 ) -> Optional[Documento]:
-    from apps.documentos.services import normalizar_numero, normalizar_serie
-
     ref_doc = (cabecera.get('doc_modificado') or cabecera.get('documento_modificado') or '').strip()
-    if not ref_doc:
+    par = _parsear_ref_comprobante(ref_doc)
+    if par is None:
         return None
-    if '-' in ref_doc:
-        partes_ref = ref_doc.split('-', 1)
-        ref_serie = normalizar_serie(partes_ref[0])
-        ref_num = normalizar_numero(partes_ref[1])
-    else:
-        ref_serie = normalizar_serie(ref_doc[:4])
-        ref_num = normalizar_numero(ref_doc[4:])
+    ref_serie, ref_num = par
     return (
         Documento.objects.filter(
             empresa_id=empresa_id,
@@ -2096,9 +2141,85 @@ def _resolver_nota_origen_captura(
         )
         .exclude(tipo_comprobante__es_nota=True)
         .exclude(estado='ANULADO', importacion_lote__isnull=False)
-        .order_by('id')
+        .order_by(
+            Case(When(estado='CONFIRMADO', then=0), default=1),
+            'id',
+        )
         .first()
     )
+
+
+def construir_indice_origenes_bandeja(
+    capturas,
+    empresa_ruc: str,
+) -> Dict[Tuple[str, str, str, str], int]:
+    """
+    Índice O(1) de comprobantes no-nota pendientes en la bandeja de la empresa:
+    {(clase, ruc_emisor_digitos, serie_norm, num_norm): captura_id}.
+    """
+    from apps.documentos.services import normalizar_numero, normalizar_serie
+
+    indice: Dict[Tuple[str, str, str, str], int] = {}
+    for cap in capturas:
+        doc = getattr(cap, 'documento', None) if getattr(cap, 'documento_id', None) else None
+        if doc is not None:
+            if doc.estado in ('CONFIRMADO', 'ANULADO'):
+                continue
+            if getattr(doc, 'tipo_comprobante', None) is not None and doc.tipo_comprobante.es_nota:
+                continue
+            ruc = solo_digitos(doc.ruc_emisor)
+            if ruc and doc.serie_normalizada and doc.numero_normalizado:
+                indice[(doc.clase, ruc, doc.serie_normalizada, doc.numero_normalizado)] = cap.id
+            continue
+
+        cab, _ = valores_captura(cap)
+        try:
+            clasif = clasificar_comprobante(cabecera=cab, ruc_empresa=empresa_ruc)
+        except ValidationError:
+            continue
+        if clasif['tipo_comprobante'] in ('07', '08'):
+            continue
+        serie_raw = (cab.get('serie') or '').strip()
+        num_raw = (cab.get('numero') or '').strip()
+        ruc = solo_digitos(cab.get('ruc_emisor') or '')
+        if not serie_raw or not num_raw or not ruc:
+            continue
+        indice[(clasif['clase'], ruc, normalizar_serie(serie_raw), normalizar_numero(num_raw))] = cap.id
+    return indice
+
+
+def _buscar_origen_en_bandeja(
+    *,
+    captura_actual_id: int,
+    empresa_id: int,
+    empresa_ruc: str,
+    clase: str,
+    ruc_emisor: str,
+    ref_doc: str,
+    indice_bandeja: Optional[Dict[Tuple[str, str, str, str], int]] = None,
+) -> Optional[int]:
+    par = _parsear_ref_comprobante(ref_doc)
+    if par is None:
+        return None
+    ref_serie, ref_num = par
+    ruc_dig = solo_digitos(ruc_emisor)
+    if not ruc_dig:
+        return None
+    clave = (clase, ruc_dig, ref_serie, ref_num)
+    if indice_bandeja is not None:
+        encontrado = indice_bandeja.get(clave)
+        return encontrado if encontrado != captura_actual_id else None
+
+    candidatas = (
+        DocumentoCaptura.objects.filter(empresa_id=empresa_id)
+        .exclude(pk=captura_actual_id)
+        .filter(Q(documento__isnull=True) | Q(documento__estado='BORRADOR'))
+        .select_related('documento', 'documento__tipo_comprobante')
+        .prefetch_related('campos')
+    )
+    indice_local = construir_indice_origenes_bandeja(candidatas, empresa_ruc)
+    encontrado = indice_local.get(clave)
+    return encontrado if encontrado != captura_actual_id else None
 
 
 def evaluar_estado_operativo_captura(
@@ -2106,6 +2227,7 @@ def evaluar_estado_operativo_captura(
     *,
     empresa: Optional[Empresa] = None,
     almacenes_activos: Optional[bool] = None,
+    indice_bandeja: Optional[Dict[Tuple[str, str, str, str], int]] = None,
 ) -> Dict[str, Any]:
     """
     Evalúa en solo lectura el semáforo operativo de una captura para la bandeja:
@@ -2144,6 +2266,16 @@ def evaluar_estado_operativo_captura(
         'contraparte_nombre': proveedor_info.get('razon_social') or proveedor_info.get('nombre') or '',
     }
 
+    origen_en_bandeja_id: Optional[int] = None
+    aviso_origen_bandeja: Optional[str] = None
+
+    def _extras_origen() -> Dict[str, Any]:
+        return {
+            'origen_en_bandeja_id': origen_en_bandeja_id,
+            'espera_origen_en_bandeja': origen_en_bandeja_id is not None,
+            'aviso_origen_bandeja': aviso_origen_bandeja,
+        }
+
     if captura.documento_id is not None and captura.documento is not None:
         doc = captura.documento
         resumen['serie_numero'] = f'{doc.serie_normalizada}-{doc.numero_normalizado}'
@@ -2156,17 +2288,21 @@ def evaluar_estado_operativo_captura(
             return {
                 'semaforo': 'CONFIRMADO',
                 'puede_confirmar': False,
+                'puede_confirmar_en_lote': False,
                 'pendientes_homologacion': 0,
                 'motivos': [],
                 'resumen': resumen,
+                **_extras_origen(),
             }
         if doc.estado == 'ANULADO':
             return {
                 'semaforo': 'ANULADO',
                 'puede_confirmar': False,
+                'puede_confirmar_en_lote': False,
                 'pendientes_homologacion': 0,
                 'motivos': ['El comprobante asociado fue anulado.'],
                 'resumen': resumen,
+                **_extras_origen(),
             }
 
         # Documento aún en BORRADOR
@@ -2183,8 +2319,37 @@ def evaluar_estado_operativo_captura(
         if doc.moneda_codigo_id == 'USD' and (not doc.monto_tc or doc.monto_tc <= DECIMAL_CERO):
             motivos_doc.append('El comprobante está en USD y no tiene un tipo de cambio válido.')
 
+        detalles_activos = [d for d in doc.detalles.all() if d.revertida_en is None]
+        if detalles_activos and not any(d.afecta_kardex_aplicado for d in detalles_activos):
+            if detalles and all(es_linea_omitida_kardex(lf) for lf in detalles.values()):
+                motivos_doc.append(
+                    'Todas las líneas están marcadas como no inventariables (no mueven Kardex). '
+                    'Descarte la captura o incluya al menos una línea inventariable.'
+                )
+
+        # Nota en borrador aún sin documento_origen confirmado: verificar si existe en bandeja
+        if doc.tipo_comprobante.es_nota and doc.documento_origen_id is None:
+            ref_doc = (cabecera.get('doc_modificado') or cabecera.get('documento_modificado') or '').strip()
+            if empresa is None:
+                empresa = Empresa.objects.filter(pk=captura.empresa_id).first()
+            if ref_doc and empresa is not None:
+                origen_en_bandeja_id = _buscar_origen_en_bandeja(
+                    captura_actual_id=captura.id,
+                    empresa_id=captura.empresa_id,
+                    empresa_ruc=empresa.ruc,
+                    clase=doc.clase,
+                    ruc_emisor=doc.ruc_emisor,
+                    ref_doc=ref_doc,
+                    indice_bandeja=indice_bandeja,
+                )
+                if origen_en_bandeja_id is not None:
+                    aviso_origen_bandeja = (
+                        f'Comprobante de origen ({ref_doc}) pendiente en bandeja: '
+                        'seleccione ambos para confirmar en lote.'
+                    )
+
         lineas_borrador_sin_prod = [
-            d for d in doc.detalles.all()
+            d for d in detalles_activos
             if d.afecta_kardex_aplicado and d.producto_id is None
         ]
         # Si aún tiene líneas sin producto en el borrador, verificamos si ya existen equivalencias
@@ -2193,31 +2358,39 @@ def evaluar_estado_operativo_captura(
         pendientes_reales = 0
         for det in lineas_borrador_sin_prod:
             info_l = lineas_homo_por_num.get(det.linea)
-            if not info_l or info_l.get('estado') != 'HOMOLOGADA':
+            if not info_l:
+                pendientes_reales += 1
+            elif info_l.get('estado') not in ('HOMOLOGADA', 'NO_INVENTARIABLE'):
                 pendientes_reales += 1
 
         if motivos_doc:
             return {
                 'semaforo': 'REQUIERE_CORRECCION',
                 'puede_confirmar': False,
+                'puede_confirmar_en_lote': False,
                 'pendientes_homologacion': pendientes_reales,
                 'motivos': motivos_doc,
                 'resumen': resumen,
+                **_extras_origen(),
             }
         if pendientes_reales > 0:
             return {
                 'semaforo': 'PENDIENTE_HOMOLOGACION',
                 'puede_confirmar': False,
+                'puede_confirmar_en_lote': False,
                 'pendientes_homologacion': pendientes_reales,
                 'motivos': [f'Faltan {pendientes_reales} producto(s) por homologar antes de confirmar en Kardex.'],
                 'resumen': resumen,
+                **_extras_origen(),
             }
         return {
             'semaforo': 'LISTO_PARA_CONFIRMAR',
-            'puede_confirmar': True,
+            'puede_confirmar': origen_en_bandeja_id is None,
+            'puede_confirmar_en_lote': True,
             'pendientes_homologacion': 0,
             'motivos': [],
             'resumen': resumen,
+            **_extras_origen(),
         }
 
     # Captura aún sin documento generado
@@ -2227,9 +2400,11 @@ def evaluar_estado_operativo_captura(
         return {
             'semaforo': 'REQUIERE_CORRECCION',
             'puede_confirmar': False,
+            'puede_confirmar_en_lote': False,
             'pendientes_homologacion': 0,
             'motivos': ['La captura no contiene campos extraídos.'],
             'resumen': resumen,
+            **_extras_origen(),
         }
 
     if empresa is None:
@@ -2238,9 +2413,11 @@ def evaluar_estado_operativo_captura(
         return {
             'semaforo': 'REQUIERE_CORRECCION',
             'puede_confirmar': False,
+            'puede_confirmar_en_lote': False,
             'pendientes_homologacion': 0,
             'motivos': ['Empresa no encontrada.'],
             'resumen': resumen,
+            **_extras_origen(),
         }
 
     clasificacion = None
@@ -2305,7 +2482,23 @@ def evaluar_estado_operativo_captura(
             cabecera=cabecera,
         )
         if doc_orig is None:
-            motivos.append('La nota no tiene un comprobante de origen identificable en el sistema.')
+            ref_doc = (cabecera.get('doc_modificado') or cabecera.get('documento_modificado') or '').strip()
+            origen_en_bandeja_id = _buscar_origen_en_bandeja(
+                captura_actual_id=captura.id,
+                empresa_id=captura.empresa_id,
+                empresa_ruc=empresa.ruc,
+                clase=clasificacion['clase'],
+                ruc_emisor=ruc_emisor,
+                ref_doc=ref_doc,
+                indice_bandeja=indice_bandeja,
+            )
+            if origen_en_bandeja_id is not None:
+                aviso_origen_bandeja = (
+                    f'Comprobante de origen ({ref_doc}) pendiente en bandeja: '
+                    'seleccione ambos para confirmar en lote.'
+                )
+            else:
+                motivos.append('La nota no tiene un comprobante de origen identificable en el sistema.')
 
     # Fecha y período abierto
     fecha_emision = None
@@ -2352,6 +2545,11 @@ def evaluar_estado_operativo_captura(
 
     if not detalles:
         motivos.append('El comprobante no tiene líneas de detalle.')
+    elif all(es_linea_omitida_kardex(lf) for lf in detalles.values()):
+        motivos.append(
+            'Todas las líneas están marcadas como no inventariables (no mueven Kardex). '
+            'Descarte la captura o incluya al menos una línea inventariable.'
+        )
     for idx, (_ln, line_fields) in enumerate(sorted(detalles.items()), start=1):
         cod_ext = (line_fields.get('codigo_externo') or '').strip()
         desc_ext = (line_fields.get('descripcion') or '').strip()
@@ -2402,25 +2600,193 @@ def evaluar_estado_operativo_captura(
         return {
             'semaforo': 'REQUIERE_CORRECCION',
             'puede_confirmar': False,
+            'puede_confirmar_en_lote': False,
             'pendientes_homologacion': pendientes_homo,
             'motivos': list(dict.fromkeys(motivos)),
             'resumen': resumen,
+            **_extras_origen(),
         }
     if pendientes_homo > 0:
         return {
             'semaforo': 'PENDIENTE_HOMOLOGACION',
             'puede_confirmar': False,
+            'puede_confirmar_en_lote': False,
             'pendientes_homologacion': pendientes_homo,
             'motivos': [f'Faltan {pendientes_homo} producto(s) por homologar.'],
             'resumen': resumen,
+            **_extras_origen(),
         }
     return {
         'semaforo': 'LISTO_PARA_CONFIRMAR',
-        'puede_confirmar': True,
+        'puede_confirmar': origen_en_bandeja_id is None,
+        'puede_confirmar_en_lote': True,
         'pendientes_homologacion': 0,
         'motivos': [],
         'resumen': resumen,
+        **_extras_origen(),
     }
+
+
+@transaction.atomic
+def marcar_linea_omitir_kardex_captura(
+    *,
+    captura_id: int,
+    numero_linea: int,
+    omitir_kardex: bool,
+    empresa_id: int,
+    usuario,
+) -> DocumentoCaptura:
+    """
+    Marca o desmarca una línea de captura como no inventariable (servicio/gasto).
+    Se almacena en `captura_campo` (`omitir_kardex`) sin alterar el esquema físico de BD.
+    Si la captura ya tiene un `BORRADOR`, sincroniza `afecta_kardex_aplicado` en `documento_detalle`.
+    """
+    captura = (
+        DocumentoCaptura.objects.select_for_update(of=('self',))
+        .select_related('documento')
+        .filter(pk=captura_id, empresa_id=empresa_id)
+        .first()
+    )
+    if captura is None:
+        raise ValidationError({'captura': f'Captura #{captura_id} no encontrada para la empresa activa.'})
+
+    if captura.documento_id is not None and captura.documento is not None and captura.documento.estado != 'BORRADOR':
+        raise ValidationError({
+            'captura': 'No se puede modificar una captura cuyo comprobante ya fue confirmado o anulado.'
+        })
+
+    existe_linea = CapturaCampo.objects.filter(
+        documento_captura=captura,
+        seccion='DETALLE',
+        numero_linea=numero_linea,
+    ).exists()
+    if not existe_linea:
+        raise ValidationError({'numero_linea': f'La línea #{numero_linea} no existe en la captura.'})
+
+    campo, creado = CapturaCampo.objects.get_or_create(
+        documento_captura=captura,
+        seccion='DETALLE',
+        numero_linea=numero_linea,
+        nombre_campo='omitir_kardex',
+        defaults={
+            'valor_extraido': '0',
+            'valor_corregido': '1' if omitir_kardex else '0',
+            'corregido_por': usuario,
+        },
+    )
+    if not creado:
+        campo.valor_corregido = '1' if omitir_kardex else '0'
+        campo.corregido_por = usuario
+        campo.save(update_fields=['valor_corregido', 'corregido_por'])
+
+    if captura.documento_id is not None and captura.documento is not None:
+        numeros_ordenados = sorted({
+            int(ln or 1)
+            for ln in CapturaCampo.objects.filter(
+                documento_captura=captura, seccion='DETALLE',
+            ).values_list('numero_linea', flat=True)
+        })
+        if numero_linea in numeros_ordenados:
+            idx_det = numeros_ordenados.index(numero_linea) + 1
+            det = (
+                captura.documento.detalles.select_related('tipo_operacion')
+                .filter(linea=idx_det, revertida_en__isnull=True)
+                .first()
+            )
+            if det is not None:
+                if omitir_kardex:
+                    det.afecta_kardex_aplicado = False
+                    det.producto = None
+                    det.producto_unidad = None
+                    det.equivalencia = None
+                    det.costo_unitario_pen = None
+                    det.detalle_origen = None
+                    det.save(update_fields=[
+                        'afecta_kardex_aplicado', 'producto', 'producto_unidad',
+                        'equivalencia', 'costo_unitario_pen', 'detalle_origen',
+                    ])
+                    Incidencia.objects.filter(
+                        empresa_id=empresa_id,
+                        documento_id=captura.documento_id,
+                        documento_detalle_id=det.id,
+                        tipo='PRODUCTO_SIN_HOMOLOGAR',
+                        estado='PENDIENTE',
+                    ).update(estado='RESUELTA')
+                else:
+                    det.afecta_kardex_aplicado = bool(det.tipo_operacion.afecta_kardex)
+                    det.save(update_fields=['afecta_kardex_aplicado'])
+                    try:
+                        _rehomologar_detalles_borrador(
+                            doc=captura.documento, captura=captura, empresa_id=empresa_id,
+                        )
+                    except ValidationError:
+                        # Permite volver a incluir una línea aunque aún falte homologarla.
+                        pass
+
+    registrar_auditoria(
+        empresa_id=empresa_id,
+        usuario_id=usuario.id,
+        accion='MARCAR_LINEA_NO_INVENTARIABLE' if omitir_kardex else 'INCLUIR_LINEA_KARDEX',
+        entidad='DOCUMENTO_CAPTURA',
+        registro_id=captura.id,
+        valor_anterior={'numero_linea': numero_linea, 'omitir_kardex': not omitir_kardex},
+        valor_nuevo={'numero_linea': numero_linea, 'omitir_kardex': omitir_kardex},
+        motivo=(
+            f'Línea #{numero_linea} {"excluida de" if omitir_kardex else "incluida en"} Kardex'
+        ),
+    )
+
+    return (
+        DocumentoCaptura.objects.filter(pk=captura.id, empresa_id=empresa_id)
+        .select_related('subido_por', 'documento', 'documento__periodo', 'documento__tipo_comprobante')
+        .prefetch_related('campos', 'documento__detalles')
+        .get()
+    )
+
+
+def _revincular_origen_borrador_nota(
+    *,
+    doc: Documento,
+    captura: DocumentoCaptura,
+    empresa_id: int,
+) -> None:
+    """
+    Si una nota en BORRADOR no tenía documento_origen (o detalle_origen) porque su factura
+    recién se confirmó dentro del mismo lote, intenta vincularlos antes de confirmar.
+    """
+    if not doc.tipo_comprobante.es_nota:
+        return
+    cabecera, _ = valores_captura(captura)
+    if doc.documento_origen_id is None:
+        origen = _resolver_nota_origen_captura(
+            empresa_id=empresa_id,
+            clase=doc.clase,
+            ruc_emisor=doc.ruc_emisor,
+            cabecera=cabecera,
+        )
+        if origen is not None:
+            doc.documento_origen = origen
+            doc.save(update_fields=['documento_origen'])
+            Incidencia.objects.filter(
+                empresa_id=empresa_id,
+                documento_id=doc.id,
+                tipo='DOCUMENTO_ORIGEN_PENDIENTE',
+                estado='PENDIENTE',
+            ).update(estado='RESUELTA')
+
+    if doc.documento_origen_id is not None:
+        for det in doc.detalles.select_related('tipo_operacion').filter(
+            revertida_en__isnull=True,
+            afecta_kardex_aplicado=True,
+            producto_id__isnull=False,
+            detalle_origen_id__isnull=True,
+        ):
+            if det.tipo_operacion.naturaleza not in ('ENTRADA', 'SALIDA'):
+                continue
+            candidatas = list(doc.documento_origen.detalles.filter(producto_id=det.producto_id)[:2])
+            if len(candidatas) == 1:
+                det.detalle_origen = candidatas[0]
+                det.save(update_fields=['detalle_origen'])
 
 
 def _rehomologar_detalles_borrador(
@@ -2430,18 +2796,56 @@ def _rehomologar_detalles_borrador(
     empresa_id: int,
 ) -> None:
     """
-    Si el borrador previo tenía líneas sin producto pero el usuario ya registró sus equivalencias,
-    vincula el producto, recalcula cantidad_base / costo_unitario_pen y marca la incidencia como RESUELTA.
+    Si el borrador previo tenía líneas sin producto pero el usuario ya registró sus equivalencias
+    (o las marcó como no inventariables), sincroniza `afecta_kardex_aplicado`, vincula el producto,
+    recalcula cantidad_base / costo_unitario_pen y marca la incidencia como RESUELTA.
     """
+    cabecera, detalles_captura = valores_captura(captura)
+    lineas_ordenadas = [fields for _, fields in sorted(detalles_captura.items())]
+    detalles_activos = list(doc.detalles.select_related('tipo_operacion').filter(revertida_en__isnull=True).order_by('linea', 'id'))
+
+    for det in detalles_activos:
+        idx = det.linea - 1
+        lf = lineas_ordenadas[idx] if 0 <= idx < len(lineas_ordenadas) else {}
+        omitir = es_linea_omitida_kardex(lf)
+        if omitir and det.afecta_kardex_aplicado:
+            det.afecta_kardex_aplicado = False
+            det.producto = None
+            det.producto_unidad = None
+            det.equivalencia = None
+            det.costo_unitario_pen = None
+            det.detalle_origen = None
+            det.save(update_fields=[
+                'afecta_kardex_aplicado', 'producto', 'producto_unidad',
+                'equivalencia', 'costo_unitario_pen', 'detalle_origen',
+            ])
+            Incidencia.objects.filter(
+                empresa_id=empresa_id,
+                documento_id=doc.id,
+                documento_detalle_id=det.id,
+                tipo='PRODUCTO_SIN_HOMOLOGAR',
+                estado='PENDIENTE',
+            ).update(estado='RESUELTA')
+        elif not omitir and not det.afecta_kardex_aplicado and det.tipo_operacion.afecta_kardex:
+            det.afecta_kardex_aplicado = True
+            det.save(update_fields=['afecta_kardex_aplicado'])
+
+    if detalles_activos and not any(d.afecta_kardex_aplicado for d in detalles_activos):
+        if detalles_captura and all(es_linea_omitida_kardex(lf) for lf in detalles_captura.values()):
+            raise ValidationError({
+                'detalles': (
+                    'Todas las líneas están marcadas como no inventariables (no mueven Kardex). '
+                    'Descarte la captura o incluya al menos una línea inventariable.'
+                )
+            })
+
     detalles_sin_prod = [
-        d for d in doc.detalles.select_related('tipo_operacion').all().order_by('linea', 'id')
+        d for d in detalles_activos
         if d.afecta_kardex_aplicado and d.producto_id is None
     ]
     if not detalles_sin_prod:
         return
 
-    cabecera, detalles_captura = valores_captura(captura)
-    lineas_ordenadas = [fields for _, fields in sorted(detalles_captura.items())]
     tercero = doc.tercero
     if tercero is None:
         from apps.documentos.clasificacion_captura import clasificar_comprobante as _clasif
@@ -2584,6 +2988,7 @@ def aprobar_y_confirmar_captura(
             raise ValidationError({'documento': 'El comprobante asociado no existe en la empresa activa.'})
         if doc.estado != 'BORRADOR':
             raise ValidationError({'estado': f'El comprobante ya se encuentra en estado {doc.estado}.'})
+        _revincular_origen_borrador_nota(doc=doc, captura=captura, empresa_id=empresa_id)
         _rehomologar_detalles_borrador(doc=doc, captura=captura, empresa_id=empresa_id)
         documento_id = doc.id
 
@@ -2619,6 +3024,70 @@ def aprobar_y_confirmar_captura(
     }
 
 
+def _ordenar_capturas_para_confirmacion(captura_ids: List[int], empresa_id: int) -> List[int]:
+    """
+    Ordena las capturas para confirmación en lote:
+      0) Compras no-nota (por fecha, id)
+      1) Ventas no-nota (por fecha, id)
+      2) Notas de compra NC/ND (por fecha, id)
+      3) Notas de venta NC/ND (por fecha, id)
+      4) Sin clasificar / faltantes (mantienen su error limpio al ejecutarse)
+    """
+    empresa = Empresa.objects.filter(pk=empresa_id).first()
+    if empresa is None:
+        return list(captura_ids)
+
+    capturas_map = {
+        c.id: c
+        for c in (
+            DocumentoCaptura.objects.filter(pk__in=captura_ids, empresa_id=empresa_id)
+            .select_related('documento', 'documento__tipo_comprobante')
+            .prefetch_related('campos')
+        )
+    }
+    codigos_nota = set(
+        TipoComprobante.objects.filter(es_nota=True).values_list('codigo_sunat', flat=True)
+    ) | {'07', '08'}
+
+    def _clave(cid: int) -> Tuple[int, str, int]:
+        cap = capturas_map.get(cid)
+        if cap is None:
+            return (4, '9999-12-31', cid)
+        doc = cap.documento if cap.documento_id is not None else None
+        if doc is not None:
+            es_nota = bool(doc.tipo_comprobante.es_nota)
+            clase = doc.clase
+            fecha_str = doc.fecha_emision.isoformat() if doc.fecha_emision else '9999-12-31'
+        else:
+            cab, _ = valores_captura(cap)
+            try:
+                clasif = clasificar_comprobante(cabecera=cab, ruc_empresa=empresa.ruc)
+                clase = clasif['clase']
+                es_nota = clasif['tipo_comprobante'] in codigos_nota
+            except ValidationError:
+                return (4, '9999-12-31', cid)
+            try:
+                fecha_str = parsear_fecha_calendario(
+                    cab.get('fecha_emision'), campo='fecha_emision',
+                ).isoformat()
+            except ValidationError:
+                fecha_str = '9999-12-31'
+
+        if not es_nota and clase == 'COMPRA':
+            grupo = 0
+        elif not es_nota and clase == 'VENTA':
+            grupo = 1
+        elif es_nota and clase == 'COMPRA':
+            grupo = 2
+        elif es_nota and clase == 'VENTA':
+            grupo = 3
+        else:
+            grupo = 4
+        return (grupo, fecha_str, cid)
+
+    return sorted(captura_ids, key=_clave)
+
+
 def aprobar_y_confirmar_lote_capturas(
     *,
     captura_ids: List[int],
@@ -2627,7 +3096,8 @@ def aprobar_y_confirmar_lote_capturas(
     almacen_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    Aplica `aprobar_y_confirmar_captura` de forma aislada por cada captura seleccionada.
+    Aplica `aprobar_y_confirmar_captura` en orden contable (Compras → Ventas → NC/ND)
+    de forma aislada por cada captura seleccionada.
     Cada captura es todo-o-nada contablemente; si una falla, las demás continúan.
     """
     ids_limpios = list(dict.fromkeys(int(cid) for cid in (captura_ids or [])))
@@ -2636,11 +3106,13 @@ def aprobar_y_confirmar_lote_capturas(
     if len(ids_limpios) > MAX_ARCHIVOS_LOTE_MIXTO:
         raise ValidationError({'captura_ids': f'Máximo {MAX_ARCHIVOS_LOTE_MIXTO} capturas por confirmación en lote.'})
 
+    ids_ordenados = _ordenar_capturas_para_confirmacion(ids_limpios, empresa_id)
+
     resultados: List[Dict[str, Any]] = []
     confirmados = 0
     errores = 0
 
-    for cid in ids_limpios:
+    for cid in ids_ordenados:
         try:
             res = aprobar_y_confirmar_captura(
                 captura_id=cid,
@@ -2680,6 +3152,7 @@ def aprobar_y_confirmar_lote_capturas(
         'total_solicitados': len(ids_limpios),
         'confirmados': confirmados,
         'errores': errores,
+        'orden_ejecucion': ids_ordenados,
         'resultados': resultados,
     }
 

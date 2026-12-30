@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/ca
 import { Input } from '../../components/ui/input';
 import {
   corregirCampoCaptura,
+  marcarLineaKardexCaptura,
   obtenerArchivoCaptura,
   type CapturaCampo,
   type DocumentoCaptura,
@@ -136,6 +137,7 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
   const [editCampoId, setEditCampoId] = useState<number | null>(null);
   const [editValor, setEditValor] = useState('');
   const [guardandoCampo, setGuardandoCampo] = useState(false);
+  const [togglingLinea, setTogglingLinea] = useState<number | null>(null);
 
   // Visor binario
   const [archivoUrl, setArchivoUrl] = useState<string | null>(null);
@@ -241,7 +243,7 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
   const lineasDetalle = useMemo(() => {
     const mapa = new Map<number, Map<string, CapturaCampo>>();
     (captura.campos || [])
-      .filter((c) => c.seccion === 'DETALLE' && c.numero_linea !== null)
+      .filter((c) => c.seccion === 'DETALLE' && c.numero_linea !== null && c.nombre_campo !== 'omitir_kardex')
       .forEach((c) => {
         const ln = c.numero_linea!;
         if (!mapa.has(ln)) mapa.set(ln, new Map());
@@ -269,6 +271,23 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
       onError(mensajesDeErrorApi(err, 'No se pudo guardar el campo.').join(' '));
     } finally {
       setGuardandoCampo(false);
+    }
+  };
+
+  const handleToggleOmitirKardex = async (numeroLinea: number, omitir: boolean) => {
+    setTogglingLinea(numeroLinea);
+    try {
+      await marcarLineaKardexCaptura(captura.id, numeroLinea, omitir);
+      onSuccess(
+        omitir
+          ? `Línea #${numeroLinea} marcada como no inventariable (se mantiene en el total pero no mueve Kardex).`
+          : `Línea #${numeroLinea} incluida nuevamente en Kardex.`
+      );
+      await onRefrescarCaptura(captura.id);
+    } catch (err) {
+      onError(mensajesDeErrorApi(err, 'No se pudo actualizar el estado Kardex de la línea.').join(' '));
+    } finally {
+      setTogglingLinea(null);
     }
   };
 
@@ -435,11 +454,20 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
           {/* Columna derecha: Semáforo, Cabecera, Líneas + Homologación y Acciones */}
           <div className={enDrawer ? 'xl:col-span-7 xl:overflow-y-auto xl:pr-1 space-y-4 min-h-0' : 'xl:col-span-7 space-y-4'}>
             {/* Banner de estado */}
-            {semaforo === 'LISTO_PARA_CONFIRMAR' && (
+            {semaforo === 'LISTO_PARA_CONFIRMAR' && !op?.espera_origen_en_bandeja && (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                 <span>
                   <strong>Listo para Kardex:</strong> Todos los importes cuadran, el período está abierto y los productos están homologados.
+                </span>
+              </div>
+            )}
+            {op?.espera_origen_en_bandeja && (
+              <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-sky-600 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Comprobante de origen en bandeja:</strong>{' '}
+                  {op.aviso_origen_bandeja || 'Seleccione esta nota junto a su factura de origen en la bandeja para confirmar ambas en lote.'}
                 </span>
               </div>
             )}
@@ -572,12 +600,17 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
                       const puCampo = campos.get('precio_unitario');
                       const vtCampo = campos.get('valor_total');
                       const homo = homoPorLinea.get(linea);
+                      const esNoInventariable = Boolean(homo?.omitir_kardex || homo?.estado === 'NO_INVENTARIABLE');
+                      const alternandoEsta = togglingLinea === linea;
                       const descVal = descCampo ? valorEfectivo(descCampo) : '';
                       const codVal = codCampo ? valorEfectivo(codCampo) : '';
                       const undVal = undCampo ? valorEfectivo(undCampo) : 'NIU';
 
                       return (
-                        <tr key={linea} className="hover:bg-slate-50/70">
+                        <tr
+                          key={linea}
+                          className={esNoInventariable ? 'bg-slate-50/75 text-slate-500' : 'hover:bg-slate-50/70'}
+                        >
                           <td className="py-2 px-2 font-mono text-slate-500 align-top">{linea}</td>
                           <td className="py-2 px-2 align-top space-y-1 max-w-[230px]">
                             <div className="font-medium text-slate-800 break-words">
@@ -645,16 +678,47 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
                             {vtCampo ? formatearDecimal(valorEfectivo(vtCampo)) : '—'}
                           </td>
                           <td className="py-2 px-2 align-top">
-                            {homo?.estado === 'HOMOLOGADA' ? (
-                              <div className="space-y-0.5">
+                            {esNoInventariable ? (
+                              <div className="space-y-1">
+                                <Badge variant="neutral">No inventariable</Badge>
+                                <div className="text-[10px] text-slate-500">
+                                  Omitida de Kardex (mantiene total)
+                                </div>
+                                {esEditable && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={alternandoEsta}
+                                    className="h-6 px-2 text-[11px]"
+                                    onClick={() => void handleToggleOmitirKardex(linea, false)}
+                                  >
+                                    {alternandoEsta && <Loader2 className="h-3 w-3 animate-spin mr-1" />}
+                                    Incluir en Kardex
+                                  </Button>
+                                )}
+                              </div>
+                            ) : homo?.estado === 'HOMOLOGADA' ? (
+                              <div className="space-y-1">
                                 <Badge variant="success">Homologado</Badge>
                                 <div className="text-[10px] font-mono text-slate-600">{homo.producto_codigo}</div>
+                                {esEditable && (
+                                  <button
+                                    type="button"
+                                    disabled={alternandoEsta}
+                                    onClick={() => void handleToggleOmitirKardex(linea, true)}
+                                    className="block text-[10px] text-slate-500 hover:text-slate-800 underline disabled:opacity-50"
+                                    title="Marcar esta línea como servicio o gasto que no mueve Kardex"
+                                  >
+                                    {alternandoEsta ? 'Actualizando…' : 'No mueve Kardex'}
+                                  </button>
+                                )}
                               </div>
                             ) : (
                               <div className="space-y-1">
                                 <Badge variant="warning">Pendiente</Badge>
                                 {!soloConsulta && (
-                                  <div>
+                                  <div className="flex flex-wrap items-center gap-1">
                                     <Button
                                       type="button"
                                       variant="outline"
@@ -677,6 +741,20 @@ export const PanelRevisionSplit: React.FC<PanelRevisionSplitProps> = ({
                                     >
                                       <Link2 className="h-3 w-3 mr-1" /> Homologar
                                     </Button>
+                                    {esEditable && (
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        disabled={alternandoEsta}
+                                        className="h-6 px-2 text-[11px] text-slate-600 hover:bg-slate-100"
+                                        onClick={() => void handleToggleOmitirKardex(linea, true)}
+                                        title="Marcar como servicio/gasto que no mueve Kardex (conserva el total del comprobante)"
+                                      >
+                                        {alternandoEsta && <Loader2 className="h-3 w-3 animate-spin mr-1" />}
+                                        No mueve Kardex
+                                      </Button>
+                                    )}
                                   </div>
                                 )}
                               </div>

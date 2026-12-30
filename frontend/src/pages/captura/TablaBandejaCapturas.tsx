@@ -25,6 +25,8 @@ import { formatearDecimal } from '../../utils/decimal';
 import {
   contarPorSemaforo,
   esCapturaDescartable,
+  idsConfirmablesEnSeleccion,
+  idsListosParaLote,
   nombreArchivoCaptura,
   type OrdenCapturaBandeja,
   type SemaforoFiltro,
@@ -152,7 +154,8 @@ export const TablaBandejaCapturas: React.FC<TablaBandejaCapturasProps> = ({
 
   const esFilaSeleccionable = (c: DocumentoCaptura): boolean => {
     if (soloConsulta) return false;
-    const puedeConfirmar = Boolean(c.estado_operativo?.puede_confirmar) && esAdmin;
+    const puedeConfirmar =
+      Boolean(c.estado_operativo?.puede_confirmar || c.estado_operativo?.puede_confirmar_en_lote) && esAdmin;
     return puedeConfirmar || esCapturaDescartable(c);
   };
 
@@ -181,11 +184,7 @@ export const TablaBandejaCapturas: React.FC<TablaBandejaCapturasProps> = ({
   }, [algunosPaginaMarcados]);
 
   const listosSeleccionados = useMemo(
-    () =>
-      seleccionadosIds.filter((id) => {
-        const c = capturas.find((x) => x.id === id);
-        return Boolean(c?.estado_operativo?.puede_confirmar);
-      }),
+    () => idsConfirmablesEnSeleccion(capturas, seleccionadosIds),
     [seleccionadosIds, capturas]
   );
 
@@ -233,7 +232,7 @@ export const TablaBandejaCapturas: React.FC<TablaBandejaCapturasProps> = ({
   const seleccionarPorEstado = (tipoAccion: 'LISTOS' | 'CORREGIR') => {
     const objetivo =
       tipoAccion === 'LISTOS'
-        ? filtradas.filter((c) => c.estado_operativo?.puede_confirmar).map((c) => c.id)
+        ? idsListosParaLote(filtradas)
         : filtradas
             .filter(
               (c) =>
@@ -565,8 +564,16 @@ export const TablaBandejaCapturas: React.FC<TablaBandejaCapturasProps> = ({
                             : '—'}
                         </td>
                         <td className={`${cellPy} px-2`}>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <Badge variant={meta.variante}>{meta.etiqueta}</Badge>
+                            {op?.espera_origen_en_bandeja && (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-medium text-sky-800"
+                                title={op.aviso_origen_bandeja || 'Seleccione junto con su comprobante de origen para confirmar en lote.'}
+                              >
+                                Origen en bandeja
+                              </span>
+                            )}
                             {sem === 'PENDIENTE_HOMOLOGACION' && (op?.pendientes_homologacion ?? 0) > 0 && (
                               <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-700">
                                 <AlertTriangle className="h-3 w-3" /> {op?.pendientes_homologacion}

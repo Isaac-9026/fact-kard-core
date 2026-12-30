@@ -164,6 +164,10 @@ export interface CapturaConSemaforo {
   estado_operativo?: {
     semaforo: Exclude<SemaforoFiltro, 'TODOS'>;
     puede_confirmar?: boolean;
+    puede_confirmar_en_lote?: boolean;
+    origen_en_bandeja_id?: number | null;
+    espera_origen_en_bandeja?: boolean;
+    aviso_origen_bandeja?: string | null;
     resumen?: {
       serie_numero?: string;
       fecha_emision?: string;
@@ -329,3 +333,62 @@ export const filtrarCapturasBandeja = <T extends CapturaConSemaforo>(
 
 export const esTrabajoCapturaActivo = (trabajo?: { estado?: string } | null): boolean =>
   trabajo?.estado === 'EN_COLA' || trabajo?.estado === 'PROCESANDO';
+
+/**
+ * IDs confirmables en la bandeja cuando se pulsa "Seleccionar listos":
+ * incluye comprobantes listos por sí solos y notas listas cuyo origen también está listo en la bandeja.
+ */
+export const idsListosParaLote = (capturas: readonly CapturaConSemaforo[]): number[] => {
+  const listos = new Set<number>();
+  for (const c of capturas) {
+    if (c.estado_operativo?.puede_confirmar) {
+      listos.add(c.id);
+    }
+  }
+  // Segunda pasada: incorporar notas listas cuyo comprobante de origen ya forma parte del lote.
+  for (const c of capturas) {
+    const op = c.estado_operativo;
+    if (
+      op?.puede_confirmar_en_lote &&
+      op.espera_origen_en_bandeja &&
+      op.origen_en_bandeja_id != null &&
+      listos.has(op.origen_en_bandeja_id)
+    ) {
+      listos.add(c.id);
+    }
+  }
+  return capturas.filter((c) => listos.has(c.id)).map((c) => c.id);
+};
+
+/**
+ * De los IDs seleccionados, retorna los que pueden confirmarse juntos en un solo lote:
+ * comprobantes independientes listos o notas listas cuyo comprobante de origen también fue seleccionado.
+ */
+export const idsConfirmablesEnSeleccion = (
+  capturas: readonly CapturaConSemaforo[],
+  seleccionadosIds: readonly number[]
+): number[] => {
+  const selSet = new Set(seleccionadosIds);
+  const porId = new Map(capturas.map((c) => [c.id, c]));
+  const confirmables = new Set<number>();
+
+  for (const id of seleccionadosIds) {
+    const c = porId.get(id);
+    if (c?.estado_operativo?.puede_confirmar) {
+      confirmables.add(id);
+    }
+  }
+  for (const id of seleccionadosIds) {
+    const op = porId.get(id)?.estado_operativo;
+    if (
+      op?.puede_confirmar_en_lote &&
+      op.espera_origen_en_bandeja &&
+      op.origen_en_bandeja_id != null &&
+      selSet.has(op.origen_en_bandeja_id) &&
+      confirmables.has(op.origen_en_bandeja_id)
+    ) {
+      confirmables.add(id);
+    }
+  }
+  return seleccionadosIds.filter((id) => confirmables.has(id));
+};
